@@ -210,8 +210,8 @@ class Recorder:
             self.r.bus_lock.release()
         try:
             return json.loads(r.stdout.strip().splitlines()[-1])
-        except (ValueError, IndexError):
-            raise RuntimeError("Recorder check failed: " + ((r.stderr.strip().splitlines() or ["no output"])[-1])[:160])
+        except (ValueError, IndexError) as e:
+            raise RuntimeError("Recorder check failed: " + ((r.stderr.strip().splitlines() or ["no output"])[-1])[:160]) from e
 
     # --------------------------------------------------------------- checks
     def check(self, settings: object, estop: bool = False) -> dict:

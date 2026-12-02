@@ -2,7 +2,6 @@
 cells 1, 2, 4 and 5 (everything except installing LeRobot and the GPU training itself) run here and make
 a zip that the Studio page installs."""
 import ast
-import io
 import json
 import os
 import re
@@ -369,7 +368,6 @@ def test_a_piece_cut_short_is_overwritten_when_sent_again_and_chunked_pieces_wor
 
 
 def test_the_tunnel_address_is_never_cloudflares_own_api_address(tmp_path, monkeypatch):
-    import os
     import sys
     _, code = cells()
     g = {"__name__": "__main__"}

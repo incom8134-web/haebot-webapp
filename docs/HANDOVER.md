@@ -185,3 +185,9 @@ Open questions: three roles or two? May a viewer watch without logging in? May a
 | `docs/KIRO_Command_Center_Project_Plan.docx` | Full plan with milestones M0 to M5 |
 | `docs/ARCHITECTURE.md` | Message formats and ROS topics |
 | `deploy/README.md` | Step-by-step robot setup |
+
+## 12. Code review pass (2 Dec 2026, Jetson session)
+
+- Static analysis (ruff) over `robot_server/` and `tests/`: unused imports removed, `raise ... from e` added where errors are re-raised (B904), no logic changes.
+- Bug fixed: `camera.find_cameras()` did `import cams_config`, which took whichever `cams_config.py` was first on `sys.path`. The runner modules put the real `~/so101` there at import, so the tests' pretend folder (and any other `so101_dir`) read the real robot's cameras; on a Jetson with no cameras plugged in 14 studio tests failed. Now the file of the given folder is loaded explicitly (`_load_cams_config`), with a regression test in `tests/test_camera.py`. Full suite: 253 passed.
+- Browser check of mock mode (`KIRO_PORT=8090 KIRO_HTTPS_PORT=8453 KIRO_BACKEND=mock KIRO_SO101_DIR=tests/fake_so101`): index, dashboard and studio load with no console errors; Take control with the mock PIN works. The live service keeps 8080/8443, so a second copy needs both ports changed.

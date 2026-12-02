@@ -167,7 +167,7 @@ def zip_entries(path: Path) -> tuple[int, int]:
             f.seek(max(0, size - 65557))
             tail = f.read()
     except OSError as e:
-        raise Refused("NOT_ZIP", str(e)[:120])
+        raise Refused("NOT_ZIP", str(e)[:120]) from e
     i = tail.rfind(b"PK\x05\x06")
     if i < 0 or len(tail) < i + 22:
         raise Refused("NOT_ZIP", "no end record")
@@ -342,7 +342,7 @@ class Training:
         try:
             zf = zipfile.ZipFile(zpath)
         except (zipfile.BadZipFile, OSError, ValueError, EOFError) as e:
-            raise Refused("NOT_ZIP", str(e)[:120])
+            raise Refused("NOT_ZIP", str(e)[:120]) from e
         stage = self.root / INCOMING / uuid.uuid4().hex
         try:
             with zf:
@@ -381,14 +381,14 @@ class Training:
             try:
                 target.mkdir()          # fails if the name was taken in the meantime
             except FileExistsError:
-                raise Refused("EXISTS", name)
+                raise Refused("EXISTS", name) from None
             os.rename(d, target / "pretrained_model")
         except (zipfile.BadZipFile, zlib.error, EOFError) as e:   # damaged while unpacking (CRC, cut short, bad data)
-            raise Refused("NOT_ZIP", str(e)[:120])
+            raise Refused("NOT_ZIP", str(e)[:120]) from e
         except NotImplementedError as e:   # e.g. Deflate64 from Windows "compressed folder" for big files
-            raise Refused("ZIP_METHOD", str(e)[:120])
+            raise Refused("ZIP_METHOD", str(e)[:120]) from e
         except OSError as e:
-            raise Refused("DISK" if e.errno == errno.ENOSPC else "WRITE", str(e)[:120])
+            raise Refused("DISK" if e.errno == errno.ENOSPC else "WRITE", str(e)[:120]) from e
         finally:
             shutil.rmtree(stage, ignore_errors=True)
         info = model_info(target / "pretrained_model")
