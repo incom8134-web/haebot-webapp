@@ -4,7 +4,11 @@ One web page that controls the whole KIRO robot (SO-101 dual-arm mobile robot on
 
 The Jetson on the robot runs everything and creates its own Wi-Fi network. One operator opens the page on a laptop or phone and drives. **No internet, no router, nothing to install on the laptop.**
 
-![Command center running in mock mode](docs/img/screenshot.png)
+![The control page in mock mode: live camera, map, drive sticks and the tool tabs](docs/img/screenshot.png)
+
+| On a phone | The dashboard |
+|---|---|
+| ![Control page at 390 px](docs/img/phone.png) | ![Dashboard with the live stat tiles and charts](docs/img/dashboard.png) |
 
 ## Status
 
@@ -30,7 +34,7 @@ The Jetson on the robot runs everything and creates its own Wi-Fi network. One o
 | Engineer tools (own PIN): servo tester (scan, torque, move, change ID) and the 13-step check wizard | Works. Scan and wizard step 1 checked on the robot. Arm ports read-only unless ticked |
 | Data recording, calibration, laptop remote arm control, camera tuning, save fold pose | Not in the page yet. Use the old app |
 
-Plan and checklist: [to-do until 20 Nov](docs/KIRO_Todo_until_20_Nov.docx) · [full project plan](docs/KIRO_Command_Center_Project_Plan.docx)
+Full plan with milestones M0 to M5: [project plan](docs/KIRO_Command_Center_Project_Plan.docx)
 
 ## Try it on your laptop (2 minutes, no robot)
 

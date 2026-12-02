@@ -202,12 +202,43 @@
     if (!box || !form) return;
     const err = document.getElementById("login-err");
     const pin = document.getElementById("login-pin");
+    // Only a same-tab navigation from another signed-in console page can reuse its session.
+    // A direct visit, new tab or refresh starts at the PIN form.
+    const transitionKey = "haebot-navigation";
+    let unlocked = false;
+    const siblings = [...box.parentElement.children].filter(el => el !== box && el.tagName !== "SCRIPT");
+    function lock(locked) {
+      box.hidden = !locked;
+      siblings.forEach(el => { el.inert = locked; });
+      if (locked) pin?.focus();
+    }
+    function enter() {
+      if (unlocked) return;
+      unlocked = true;
+      lock(false);
+      if (opts.onReady) opts.onReady();
+    }
+    document.addEventListener("click", e => {
+      const a = e.target.closest?.("a[href]");
+      if (!unlocked || !a || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey ||
+          e.altKey || a.hasAttribute("download") || (a.target && a.target !== "_self")) return;
+      const url = new URL(a.href);
+      if (url.origin !== location.origin || !["/", "/index.html", "/studio.html", "/dashboard.html", "/battery.html"].includes(url.pathname) ||
+          (url.pathname === location.pathname && url.hash)) return;
+      try { sessionStorage.setItem(transitionKey, JSON.stringify([url.pathname, Date.now()])); } catch {}
+    });
     async function refresh() {
-      let ok = false;
-      try { ok = (await fetch("/api/session", { credentials: "same-origin" })).ok; } catch (e) { ok = false; }
-      box.hidden = ok;
-      if (ok && opts.onReady) opts.onReady();
-      return ok;
+      lock(true);
+      let ticket;
+      try {
+        ticket = JSON.parse(sessionStorage.getItem(transitionKey));
+        sessionStorage.removeItem(transitionKey);
+      } catch {}
+      if (ticket?.[0] !== location.pathname || Date.now() - ticket[1] > 10000 ||
+          performance.getEntriesByType("navigation")[0]?.type !== "navigate") return;
+      try {
+        if ((await fetch("/api/session", { credentials: "same-origin", cache: "no-store" })).ok) enter();
+      } catch {}
     }
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -228,8 +259,7 @@
       }
       if (pin) pin.value = "";
       if (err) err.hidden = true;
-      box.hidden = true;
-      if (opts.onLogin) opts.onLogin();
+      enter();
     });
     refresh();
   }
@@ -252,5 +282,80 @@
     el.title = t("bat.manage");
   }
 
-  window.Kiro = { esc, deviceName, typing, interactive, httpsUrl, serverText, holdButton, confirmSend, connect, bindEstop, bindKeys, bindLogin, renderBattery };
+  function renderLink(open, latency) {
+    const link = document.getElementById("link");
+    const connected = open && Number.isFinite(latency);
+    link.dataset.state = connected ? "online" : open ? "waiting" : "offline";
+    link.textContent = connected ? t("ui.connected") : t(open ? "link.connecting" : "link.offline");
+    link.title = connected ? Math.round(latency) + " ms" : link.textContent;
+  }
+
+  for (const fold of document.querySelectorAll("details[data-remember][id]")) {
+    const key = "haebot-fold-" + fold.id;
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved !== null) fold.open = saved === "open";
+    } catch { /* Browser storage is optional. */ }
+    fold.addEventListener("toggle", () => {
+      try { localStorage.setItem(key, fold.open ? "open" : "closed"); } catch { /* Keep the local state. */ }
+    });
+  }
+
+  // A camera can be present before its MJPEG stream has delivered a frame.
+  function cameraFrame(box, key, reason, busy, camera) {
+    const img = box.querySelector("img.cam");
+    const empty = box.querySelector(".empty");
+    const message = empty.querySelector(".msg");
+    img.alt = t("cam." + key);
+    function show(why) {
+      img.hidden = Boolean(why);
+      empty.hidden = !why;
+      message.textContent = why ? t(why) : "";
+    }
+    const device = String(camera?.device ?? "");
+    if (device !== img.dataset.device) {
+      img.onload = img.onerror = null;
+      img.removeAttribute("src");
+      delete img.dataset.retryAt;
+      delete img.dataset.hadFrames;
+      img.dataset.device = device;
+    }
+    if (Number.isFinite(camera?.fps_real)) img.dataset.hadFrames = "1";
+    else if (img.dataset.hadFrames && camera && !reason) busy = true;
+    if (reason) {
+      delete img.dataset.hadFrames;
+      delete img.dataset.busy;
+      img.onload = img.onerror = null;
+      if (img.hasAttribute("src")) img.removeAttribute("src");
+      delete img.dataset.retryAt;
+      show(reason);
+      return;
+    }
+    const now = Date.now();
+    if (busy && img.dataset.busy !== "1") {
+      img.removeAttribute("src");
+      img.dataset.busy = "1";
+    } else if (!busy && img.dataset.busy) {
+      img.removeAttribute("src");
+      delete img.dataset.retryAt;
+      delete img.dataset.busy;
+    }
+    if (img.hasAttribute("src") && img.naturalWidth && !busy) {
+      show("");
+      return;
+    }
+    show(busy ? "cam.busy" : "cam.connecting");
+    if (now < Number(img.dataset.retryAt || 0)) return;
+    if (!busy && img.hasAttribute("src") && img.dataset.busy !== "1") return;
+    img.onload = () => { if (!busy) show(""); };
+    img.onerror = () => {
+      img.removeAttribute("src");
+      img.dataset.retryAt = String(Date.now() + 2000);
+      show("cam.connecting");
+    };
+    img.dataset.retryAt = String(now + 5000);
+    img.src = `/camera/${encodeURIComponent(key)}.mjpg?t=${now}`;
+  }
+
+  window.Kiro = { cameraFrame, renderLink, esc, deviceName, typing, interactive, httpsUrl, serverText, holdButton, confirmSend, connect, bindEstop, bindKeys, bindLogin, renderBattery };
 })();

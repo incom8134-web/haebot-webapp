@@ -1471,8 +1471,10 @@ class Robot:
         cams = []
         for c in self.cam_info:
             cam = self.cams.get(c["key"])
+            status = cam.info() if cam else {}
             cams.append({"key": c["key"], "present": bool(c.get("present")), "reason": c.get("reason"), "auto": c.get("auto"),
-                         **({"live": cam.info()["live"], "paused_by": cam.paused_by, "error": cam.error} if cam else {})})
+                         "simulated": str(c.get("device") or "").startswith("mock:"),
+                         **{k: status[k] for k in ("live", "fps_real", "paused_by", "error") if k in status}})
         return {
             "t": "robot", "mock": self.mock, "jobs": jobs, "health": self.health, "cams": cams,
             "models": self.models(), "voice": self.voice_text(), "voice_models": self.voice_models(), "voice_lang": self.voice_lang, "voice_step": self.voice_step, "voice_mic": self.voice_mic, "voice_rx": {"age": round(time.monotonic() - self.voice_rx_t, 1) if self.voice_rx_t else None},

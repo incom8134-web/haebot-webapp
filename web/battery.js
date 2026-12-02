@@ -58,10 +58,13 @@ function headerBattery() {
 }
 
 function buildTiles() {
-  $("bat-tiles").innerHTML = TILES.map((tl) => `<div class="tile">
+  const live = new Set(["voltage", "current", "power", "temp"]);
+  for (const target of ["bat-tiles", "usage-tiles"]) {
+    $(target).innerHTML = TILES.filter((tl) => live.has(tl.id) === (target === "bat-tiles")).map((tl) => `<div class="tile">
     <span class="k">${esc(t(tl.label))}${tl.est ? `<em class="est">${esc(t("bat.estimated"))}</em>` : ""}</span>
     <div class="num"><b id="bv-${tl.id}">—</b>${tl.unit ? `<i>${esc(tl.unit)}</i>` : ""}</div>
     <span class="sub" id="bs-${tl.id}"></span></div>`).join("");
+  }
 }
 
 function fillTiles(b) {
@@ -110,7 +113,7 @@ function renderAlerts(b) {
   const items = (b && b.alerts) || [];
   const list = $("bat-alerts");
   if (!items.length) {
-    list.innerHTML = `<li class="mute">${esc(t("bat.alerts.none"))}</li>`;
+    list.innerHTML = `<li class="mute">${esc(t(b ? "bat.alerts.none" : "bat.unknown"))}</li>`;
     return;
   }
   list.innerHTML = items.map((code) => {
@@ -193,12 +196,9 @@ function renderTop() {
   document.title = t("title.battery");
   for (const b of document.querySelectorAll(".lang button")) b.classList.toggle("on", b.dataset.lang === LANG);
   $("backend").textContent = s ? t(s.backend === "ros" ? "be.ros" : "be.mock") : "...";
-  const linkEl = $("link");
-  if (!st.open) { linkEl.textContent = t("link.offline"); linkEl.className = ""; }
-  else if (st.rtt == null) { linkEl.textContent = t("link.connecting"); linkEl.className = ""; }
-  else { linkEl.textContent = Math.round(st.rtt) + " ms"; linkEl.className = st.rtt < 150 ? "accent" : ""; }
+  Kiro.renderLink(st.open, st.rtt);
   const op = $("opstat");
-  op.textContent = !s || !s.operator ? t("op.none") : me ? t("op.you") : t("op.other", { name: s.operator.name });
+  op.textContent = !s || !s.operator ? t("op.none") : me ? t("ui.self") : t("op.other", { name: s.operator.name });
   op.className = me ? "accent" : "";
   Kiro.renderBattery(headerBattery());
   const stopped = !!(s && s.estop);
@@ -224,7 +224,7 @@ function connect() {
   link = Kiro.connect({
     name: () => Kiro.deviceName(),
     onOpen() { st.open = true; renderTop(); },
-    onClose() { st.open = false; st.server = null; st.rtt = null; renderTop(); },
+    onClose() { st.open = false; st.robot = null; st.server = null; st.rtt = null; st.batt = null; renderBatt(); renderTop(); },
     onMessage(m) {
       if (m.t === "state") st.server = m;
       else if (m.t === "robot") st.robot = m;
@@ -234,25 +234,24 @@ function connect() {
   });
 }
 
+let pollPending = false;
 async function pull() {
-  let r;
+  if (pollPending) return;
+  pollPending = true;
   try {
-    r = await fetch("/api/battery", { credentials: "same-origin" });
-  } catch (e) {
-    return;
+    const response = await fetch("/api/battery", { credentials: "same-origin", cache: "no-store" });
+    if (response.status === 401) $("login").hidden = false;
+    if (!response.ok) throw new Error("Battery reading unavailable");
+    const reading = await response.json();
+    st.batt = reading;
+    if (reading) pushHist(reading);
+  } catch {
+    st.batt = null;
+  } finally {
+    pollPending = false;
+    renderBatt();
+    renderTop();
   }
-  if (r.status === 401) {
-    const box = $("login");
-    if (box) box.hidden = false;
-    return;
-  }
-  if (!r.ok) return;
-  let body;
-  try { body = await r.json(); } catch (e) { return; }
-  st.batt = body;
-  pushHist(body);
-  renderBatt();
-  renderTop();
 }
 
 Kiro.bindEstop($("estop"), $("estop-release"), send, () => !!(st.server && st.server.estop), () => !!(st.server && st.server.you && st.server.you.role === "operator"));
@@ -275,8 +274,4 @@ buildTiles();
 buildChart();
 renderTop();
 renderBatt();
-connect();
-Kiro.bindLogin({
-  onReady() { startPoll(); },
-  onLogin() { startPoll(); if (link) link.reconnect(); },
-});
+Kiro.bindLogin({ onReady() { connect(); startPoll(); } });

@@ -182,7 +182,6 @@ Open questions: three roles or two? May a viewer watch without logging in? May a
 
 | File | Content |
 |---|---|
-| `docs/KIRO_Todo_until_20_Nov.docx` | Two-page to-do list for the deadline |
 | `docs/KIRO_Command_Center_Project_Plan.docx` | Full plan with milestones M0 to M5 |
 | `docs/ARCHITECTURE.md` | Message formats and ROS topics |
 | `deploy/README.md` | Step-by-step robot setup |

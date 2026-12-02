@@ -41,6 +41,19 @@ def run(c, clock, cid, seconds, **kw):
     return cmd
 
 
+def test_stopped_base_rejects_input_until_restart_and_neutral(env):
+    c, clock = env
+    arm(c)
+    held = dict(x=1, y=0, z=0, en=True)
+    assert run(c, clock, "a", 0.3, **held).vx > 0
+    c.set_base_stopped(True)
+    assert run(c, clock, "a", 0.3, **held).vx == 0
+    c.set_base_stopped(False)
+    assert run(c, clock, "a", 0.3, **held).vx == 0
+    c.drive("a", 0, 0, 0, en=False)
+    assert run(c, clock, "a", 0.3, **held).vx > 0
+
+
 def test_wrong_pin_is_refused(env):
     c, _ = env
     ok, msg = c.take("a", "0000")

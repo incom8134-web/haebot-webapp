@@ -10,12 +10,7 @@ The page has grown past that job. The pictures and the system check are what an 
 
 Mock mode, signed in, dark theme, pretend cameras from `tests/fake_so101`.
 
-| Shot | File | What it is |
-|---|---|---|
-| Desktop | [docs/audit/dashboard-desktop.png](audit/dashboard-desktop.png) | Dashboard, 1440 px wide, full page (about 2570 px tall) |
-| Phone | [docs/audit/dashboard-phone.png](audit/dashboard-phone.png) | Dashboard, 390 px wide, full page (about 5270 px tall) |
-| Control header, desktop | [docs/audit/control-header-desktop.png](audit/control-header-desktop.png) | The top bar of the control page |
-| Control header, phone | [docs/audit/control-header-phone.png](audit/control-header-phone.png) | The same bar at 390 px |
+Four shots were read: the dashboard at 1440 px and at 390 px, both full page, and the control page top bar at each width. They are not kept in the repository. Re-take them from the running page when you need them again.
 
 The left-hand picture says "Not connected" because that pretend camera list marks the left wrist as unplugged. On the robot that camera is a real one. Wheels and both arms say "Not connected" because mock mode does not read servo boards. On the robot those rows show voltage and temperature. The battery **76%** is a fixed sample. Power, GPU, temperature, and Wi-Fi charts are empty on this computer because those sensors live on the Jetson. The verdicts below are about whether an operator should see the item. They stay the same when the Jetson fills the charts in.
 

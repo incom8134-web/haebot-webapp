@@ -76,15 +76,17 @@ def test_arms_page_is_one_run_button_and_a_compact_manual_section():
     src = (ROOT / "web/app.js").read_text()
     assert 'Kiro.confirmSend(send, "arm:release"' in src
     assert 't: "demo"' in src and 't: "skill"' in src and 't: "follow"' in src
-    assert "arm.fall" in src   # torque warning is a tooltip on the hold button, not a banner
+    assert 'data-i18n="arm.fall"' in html
+    assert html.count('name="arm-target"') == 3
+    assert 'data-release="right"' in html and 'data-release="left"' in html
 
 
 def test_header_battery_sits_beside_the_brand_before_the_nav():
     for name in ("index.html", "dashboard.html", "studio.html"):
         text = (ROOT / "web" / name).read_text()
         assert text.index('class="brand"') < text.index('id="battery"') < text.index('class="cells"')
-        assert text.index('id="battery"') < text.index('class="toplinks"')
-        cells = text.split('<div class="cells">', 1)[1].split('<nav class="toplinks">', 1)[0]
+        assert text.index('id="battery"') < text.index('<nav ')
+        cells = text.split('<div class="cells">', 1)[1].split('<nav ', 1)[0]
         assert 'id="battery"' not in cells
     css = (ROOT / "web/style.css").read_text()
     assert "grid-area: bat" in css

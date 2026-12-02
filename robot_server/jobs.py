@@ -61,7 +61,9 @@ class Job:
         env = {k: v for k, v in env.items() if v is not None}
         self.proc = subprocess.Popen(spec.cmd, cwd=spec.cwd, env=env, stdin=subprocess.PIPE if spec.stdin else subprocess.DEVNULL,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                     start_new_session=True, text=True, errors="replace", bufsize=1)
+                                     start_new_session=os.name != "nt",
+                                     creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+                                     text=True, errors="replace", bufsize=1)
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self) -> None:
@@ -114,7 +116,31 @@ class Job:
         except (BrokenPipeError, OSError, ValueError):
             return False
 
+    def _terminate_tree(self) -> None:
+        if not self.running:
+            return
+        if os.name != "nt":
+            self._signal(signal.SIGKILL)
+            return
+        # taskkill traverses descendants. Never select by image name.
+        result = subprocess.run(["taskkill.exe", "/pid", str(self.proc.pid), "/t", "/f"],
+                                capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        if result.returncode and self.running:
+            self.note("Windows process-tree termination failed; terminating the job process")
+            self.proc.kill()
+
     def _signal(self, sig: int) -> None:
+        if os.name == "nt":
+            if not self.running:
+                return
+            if sig == signal.SIGINT:
+                try:
+                    self.proc.send_signal(signal.CTRL_BREAK_EVENT)
+                    return
+                except OSError:
+                    pass  # A service or a headless preview may have no console.
+            self._terminate_tree()
+            return
         self.note(f"signal {signal.Signals(sig).name}")
         try:
             os.killpg(self.proc.pid, sig)
@@ -124,10 +150,12 @@ class Job:
     def stop(self, first_sent: bool = False) -> None:
         """Ask nicely, then harder. Blocks up to about stop_wait + 5 seconds."""
         self.asked = True
-        for i, (sig, wait) in enumerate(((self.spec.stop_signal, self.spec.stop_wait), (signal.SIGTERM, 3.0), (signal.SIGKILL, 2.0))):
+        for i, (sig, wait) in enumerate(((self.spec.stop_signal, self.spec.stop_wait), (signal.SIGTERM, 3.0), (None, 2.0))):
             if not self.running:
                 return
-            if not (i == 0 and first_sent):
+            if sig is None:
+                self._terminate_tree()
+            elif not (i == 0 and first_sent):
                 self._signal(sig)
             try:
                 self.proc.wait(timeout=wait)
@@ -139,7 +167,7 @@ class Job:
         their clean-up moves the arm). The servos keep their torque and last goal."""
         self.asked = True
         if self.running:
-            self._signal(signal.SIGKILL)
+            self._terminate_tree()
             try:
                 self.proc.wait(timeout=3.0)
             except subprocess.TimeoutExpired:
@@ -204,6 +232,8 @@ class Jobs:
         if not j or not j.running:
             return False, f"{name} is not running."
         j.stop()
+        if j.running:
+            return False, f"{j.spec.label or name} is still running."
         return True, f"{j.spec.label or name} stopped."
 
     def stop_all(self, only: Callable[[Job], bool] = lambda j: True) -> list[str]:

@@ -36,7 +36,7 @@ function connect() {
     name: () => Kiro.deviceName(),
     onOpen(ws) { st.ws = ws; st.open = true; renderAll(); },
     onClose() {
-      st.open = false; st.server = null; st.rtt = null; st.ws = null;
+      st.open = false; st.robot = null; st.server = null; st.rtt = null; st.ws = null;
       relock(); renderAll();
     },
     onMessage(m) {
@@ -134,11 +134,7 @@ function onNote(m) {
 
 // --------------------------------------------------------------- top bar
 function renderLink() {
-  const el = $("link");
-  if (!st.open) { el.textContent = t("link.offline"); el.className = ""; return; }
-  if (st.rtt == null) { el.textContent = t("link.connecting"); el.className = ""; return; }
-  el.textContent = `${Math.round(st.rtt)} ms`;
-  el.className = st.rtt < 150 ? "accent" : "";
+  Kiro.renderLink(st.open, st.rtt);
 }
 
 function renderTop() {
@@ -1082,5 +1078,4 @@ for (const d of document.querySelectorAll("details.fold, details.adv")) {
 fillInputs();
 applyStrings();
 renderAll();
-connect();
-Kiro.bindLogin({ onLogin() { if (link) link.reconnect(); } });
+Kiro.bindLogin({ onReady: connect });

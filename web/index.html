@@ -3,25 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#09090b">
+<meta name="theme-color" content="#12071f">
 <title>HAEBOT Robot</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%A4%96%3C/text%3E%3C/svg%3E">
+<link rel="icon" href="haebot-mark.svg" type="image/svg+xml">
 <script src="theme.js"></script>
 <link rel="stylesheet" href="vendor/remixicon/remixicon.min.css">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="instruments.css">
 </head>
 <body class="console">
 <header class="bar">
-  <div class="brand"><span class="logo" aria-hidden="true"><i class="ri-robot-2-fill"></i></span><span class="name">HAEBOT<small>ROBOT</small></span></div>
+  <div class="brand"><svg class="brand-wordmark" viewBox="34 156 1981 379" role="img" aria-label="HAEBOT"><use href="haebot-wordmark.svg#lockup"></use></svg></div>
   <a class="cell bat" id="battery" href="battery.html" data-i18n-aria="bat.k" data-i18n-title="bat.manage" aria-label="Battery" title="Battery Management"><span class="k" data-i18n="bat.k">Battery</span><b><i id="bat-icon" class="ri-battery-line" aria-hidden="true"></i><span id="bat-pct">—</span></b></a>
   <div class="cells">
     <div class="cell"><span class="k" data-i18n="top.robot">Robot</span><b id="backend">...</b></div>
-    <div class="cell"><span class="k" data-i18n="top.link">Link</span><b id="link">...</b></div>
+    <div class="cell connection"><span class="k" data-i18n="top.link">Link</span><b id="link">...</b></div>
     <div class="cell"><span class="k" data-i18n="top.operator">Operator</span><b id="opstat">...</b></div>
   </div>
-  <nav class="toplinks">
-    <a class="toplink" href="dashboard.html"><i class="ri-dashboard-3-line"></i><span data-i18n="dash.open">Dashboard</span></a>
-    <a class="toplink" href="studio.html" data-i18n-title="studio.open"><i class="ri-lock-2-line"></i><span data-i18n="studio.open">Studio</span></a>
+  <nav class="route-rail" data-i18n-aria="ui.navigation" aria-label="Navigation">
+    <a href="./" aria-current="page"><i aria-hidden="true" class="drive-mark"></i><span data-i18n="dash.control">Control</span></a>
+    <a href="dashboard.html"><i aria-hidden="true" class="ri-dashboard-3-line"></i><span data-i18n="dash.open">Dashboard</span></a>
+    <a href="studio.html"><i aria-hidden="true" class="ri-equalizer-line"></i><span data-i18n="studio.name">Studio</span></a>
+    <a href="battery.html"><i aria-hidden="true" class="ri-battery-line"></i><span data-i18n="bat.k">Battery</span></a>
   </nav>
   <button id="theme-btn" class="iconbtn" type="button" data-i18n-title="theme" data-i18n-aria="aria.theme" aria-label="Switch theme"><i class="ri-sun-line"></i></button>
   <div class="lang"><button type="button" data-lang="en" data-i18n-aria="lang.en" aria-label="English">EN</button><button type="button" data-lang="ko" data-i18n-aria="lang.ko" aria-label="Korean">한</button></div>
@@ -34,8 +37,9 @@
 <div id="login" class="login">
   <form id="login-form" class="login-card" autocomplete="off">
     <label class="login-user">Username<input name="username" autocomplete="username" value="kiro"></label>
+    <div class="id-plate" aria-hidden="true"></div>
     <h2 data-i18n="login.title">Sign in</h2>
-    <p class="small mute" data-i18n="login.hint">One PIN for this robot. It stays signed in on this browser.</p>
+    <p class="small mute" data-i18n="login.hint">Enter the robot PIN to open the console.</p>
     <label class="field"><span data-i18n="login.label">PIN</span>
       <input id="login-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="32" required data-i18n-aria="aria.pin" aria-label="PIN"></label>
     <button class="btn primary big" type="submit"><span data-i18n="login.go">Sign in</span></button>
@@ -47,15 +51,45 @@
 
 <main>
   <section class="stage">
+    <section class="control"><h1 data-i18n="ui.base">Mobile base</h1>
+      <form id="take-box" class="row" autocomplete="off">
+        <button id="take" class="btn primary" type="submit"><i class="drive-mark"></i><span data-i18n="take">Take control</span></button>
+      </form>
+      <div id="held-box" class="row" hidden>
+        <span class="grow live" data-i18n="op.you">You are driving</span>
+        <label class="switch"><input type="checkbox" id="turbo"><span class="track"></span><span data-i18n="turbo">Turbo</span></label>
+        <button id="release" class="btn" type="button"><i class="ri-logout-box-r-line"></i><span data-i18n="release">Release</span></button>
+      </div>
+      <p id="note" class="note" role="status"></p>
+    </section>
     <div class="view main" data-cam="top">
       <img class="cam" alt="" hidden>
-      <div class="empty"><i class="ri-camera-off-line"></i><span class="msg"></span></div>
+      <div class="empty camera-fallback"><div class="photo-caption"><span data-i18n="ui.photo">Stock photo</span><span class="msg"></span></div></div>
       <span class="tag"><i class="ri-camera-3-line"></i><span class="tagtext" data-i18n="cam.top">Main camera</span></span>
+      <details class="view-options">
+        <summary aria-label="View options" data-i18n-aria="ui.view"><i class="ri-equalizer-line" aria-hidden="true"></i></summary>
+        <div class="view-options-list">
+          <label><input type="checkbox" checked id="show-map"><span data-i18n="map">Map</span></label>
+          <label id="demo-camera-option" hidden><input type="checkbox" id="show-demo-camera"><span data-i18n="ui.demoCamera">Show simulated camera</span></label>
+        </div>
+      </details>
       <div class="inset glass">
         <div class="head"><span><i class="ri-radar-line"></i><span data-i18n="map">Map</span> <span id="scan-src" class="mute"></span></span><span id="pose" class="mute"></span></div>
         <canvas id="map" data-i18n-aria="aria.map" aria-label="Map"></canvas>
       </div>
-      <!-- the arm cameras, picture-in-picture: left hand bottom-left, right hand bottom-right -->
+    <div class="pad">
+      <div class="stick-wrap"><div id="stick-move" class="stick"><i class="stick-sector" aria-hidden="true"></i><div class="knob"></div></div><span data-i18n="stick.move">Move</span></div>
+      <div class="stick-wrap"><div id="stick-turn" class="stick h"><div class="knob"></div></div><span data-i18n="stick.turn">Turn</span></div>
+    </div>
+    </div>
+    <div class="motion-readout">
+        <div id="hint" class="hint"></div>
+        <table><thead><tr><th></th><th scope="col" data-i18n="speed.fwd">Forward m/s</th><th scope="col" data-i18n="speed.side">Sideways m/s</th><th scope="col" data-i18n="speed.turn">Turn rad/s</th></tr></thead><tbody><tr><th scope="row" data-i18n="ui.cmd">Command</th><td id="vx">—</td><td id="vy">—</td><td id="wz">—</td></tr><tr><th scope="row" data-i18n="ui.odom">Odometry</th><td id="odom-vx">—</td><td id="odom-vy">—</td><td id="odom-wz">—</td></tr></tbody></table></div>
+  </section>
+
+  <aside class="dock">
+    <details class="filmstrip" id="wrist-cameras" data-remember open>
+      <summary data-i18n="ui.wrists">Wrist cameras</summary>
       <div class="pips">
         <div class="view pip" data-cam="left_wrist">
           <img class="cam" alt="" hidden><div class="empty"><i class="ri-webcam-line"></i><span class="msg"></span></div>
@@ -66,37 +100,11 @@
           <span class="tag"><i class="ri-webcam-line"></i><span class="tagtext" data-i18n="cam.right_wrist">Right hand</span></span>
         </div>
       </div>
-    </div>
-    <div class="pad">
-      <div class="stick-wrap"><div id="stick-move" class="stick"><div class="knob"></div></div><span data-i18n="stick.move">Move</span></div>
-      <div class="pad-mid">
-        <div id="hint" class="hint"></div>
-        <div class="speeds">
-          <div><span data-i18n="speed.fwd">Forward m/s</span><b id="vx">0.00</b></div>
-          <div><span data-i18n="speed.side">Sideways m/s</span><b id="vy">0.00</b></div>
-          <div><span data-i18n="speed.turn">Turn rad/s</span><b id="wz">0.00</b></div>
-        </div>
-      </div>
-      <div class="stick-wrap"><div id="stick-turn" class="stick h"><div class="knob"></div></div><span data-i18n="stick.turn">Turn</span></div>
-    </div>
-  </section>
-
-  <aside class="dock">
-    <section class="control">
-      <form id="take-box" class="row" autocomplete="off">
-        <button id="take" class="btn primary" type="submit"><i class="ri-steering-2-line"></i><span data-i18n="take">Take control</span></button>
-      </form>
-      <div id="held-box" class="row" hidden>
-        <span class="grow live" data-i18n="op.you">You are driving</span>
-        <label class="switch"><input type="checkbox" id="turbo"><span class="track"></span><span data-i18n="turbo">Turbo</span></label>
-        <button id="release" class="btn" type="button"><i class="ri-logout-box-r-line"></i><span data-i18n="release">Release</span></button>
-      </div>
-      <p id="note" class="note" role="status"></p>
-    </section>
+    </details>
 
     <nav class="tabs" role="tablist" data-i18n-aria="aria.tabs" aria-label="Sections">
-      <button type="button" role="tab" id="tab-drive" aria-controls="panel-drive" aria-selected="false" tabindex="-1" data-tab="drive"><i class="ri-steering-2-line"></i><span data-i18n="tab.drive">Drive</span><b class="dot"></b></button>
-      <button type="button" role="tab" id="tab-arms" aria-controls="panel-arms" aria-selected="false" tabindex="-1" data-tab="arms"><i class="emo">🦾</i><span data-i18n="sec.arms">Arms</span><b class="dot"></b></button>
+      <button type="button" role="tab" id="tab-drive" aria-controls="panel-drive" aria-selected="false" tabindex="-1" data-tab="drive"><i class="drive-mark"></i><span data-i18n="tab.drive">Drive</span><b class="dot"></b></button>
+      <button type="button" role="tab" id="tab-arms" aria-controls="panel-arms" aria-selected="false" tabindex="-1" data-tab="arms"><i class="ri-robot-2-line"></i><span data-i18n="sec.arms">Arms</span><b class="dot"></b></button>
       <button type="button" role="tab" id="tab-voice" aria-controls="panel-voice" aria-selected="false" tabindex="-1" data-tab="voice"><i class="ri-mic-line"></i><span data-i18n="sec.voice">Voice</span><b class="dot"></b></button>
       <button type="button" role="tab" id="tab-system" aria-controls="panel-system" aria-selected="false" tabindex="-1" data-tab="system"><i class="ri-settings-3-line"></i><span data-i18n="sec.health">System</span><b class="dot"></b></button>
     </nav>
@@ -115,19 +123,49 @@
           </div>
           <p id="guard-note" class="small note"></p>
         </div>
-        <div class="card keys">
-          <div class="row head"><h3><span data-i18n="k.title">Keyboard and gamepad</span></h3></div>
+        <details class="card keys"><summary data-i18n="k.title">Keyboard and gamepad</summary>
           <div class="keyrow"><span class="caps"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span data-i18n="k.move">move</span></div>
           <div class="keyrow"><span class="caps"><kbd>Q</kbd><kbd>E</kbd></span><span data-i18n="k.turn">turn</span></div>
           <div class="keyrow"><span class="caps"><kbd><i class="ri-arrow-up-line"></i></kbd><kbd><i class="ri-arrow-down-line"></i></kbd><kbd><i class="ri-arrow-left-line"></i></kbd><kbd><i class="ri-arrow-right-line"></i></kbd></span><span data-i18n="k.arrows">drive and turn</span></div>
           <div class="keyrow"><span class="caps"><kbd class="w">Shift</kbd></span><span data-i18n="k.fast">faster</span></div>
           <div class="keyrow"><span class="caps"><kbd class="w">Esc</kbd></span><span data-i18n="k.stop">emergency stop</span></div>
           <div class="keyrow"><span class="caps"><kbd class="w"><i class="ri-gamepad-line"></i></kbd></span><span data-i18n="k.pad">Gamepad: hold LB and use the sticks.</span></div>
-        </div>
+        </details>
       </section>
 
       <!-- ARMS -->
       <section class="panel" id="panel-arms" role="tabpanel" aria-labelledby="tab-arms" data-panel="arms">
+        <div class="card manual-arm">
+          <div class="row head"><h3 data-i18n="manual.title">Arm control</h3><span id="arms-st" class="st"></span></div>
+          <fieldset class="arm-target"><legend data-i18n="manual.target">Robot arm</legend>
+            <div><label><input type="radio" name="arm-target" value="right" checked><span data-i18n="arm.right">Right</span></label><label><input type="radio" name="arm-target" value="left"><span data-i18n="arm.left">Left</span></label><label><input type="radio" name="arm-target" value="both"><span data-i18n="both.title">Both arms</span></label></div>
+          </fieldset>
+          <p id="arm-feedback" class="small mute"></p>
+          <details id="arm-recal" class="adv" hidden><summary data-i18n="arm.recal">Calibration help</summary><p class="small" data-i18n="arm.service"></p></details>
+          <label class="field" id="arm-pair" hidden><span data-i18n="manual.pair">Leader mapping</span>
+            <select id="both-mode"><option value="each" data-i18n="both.each">Each its own leader</option><option value="one" data-i18n="both.one">Copy one leader</option></select></label>
+          <div class="leader-route">
+            <p class="small" id="arm-route"></p>
+            <button id="arm-follow" class="btn primary wide" type="button" disabled></button>
+            <div id="arm-sessions"><button type="button" class="btn on wide" data-stop-arm="right" hidden></button><button type="button" class="btn on wide" data-stop-arm="left" hidden></button><button type="button" class="btn on wide" data-stop-arm="both" hidden></button><button type="button" class="btn on wide" data-stop-arm="mirror" hidden></button><button type="button" class="btn on wide" data-stop-arm="usb" hidden></button></div>
+            <p id="leader-st" class="small mute"></p>
+            <details id="leader-box" class="adv"><summary data-i18n="manual.connection">Leader connection</summary>
+              <label class="field"><span data-i18n="manual.source">Input source</span><select id="arm-source">
+                <option value="auto" data-i18n="manual.auto">Automatic</option>
+                <option value="usb" data-i18n="manual.usb">Laptop USB</option>
+              </select></label>
+            </details>
+          </div>
+          <div id="arm-pose" class="arm-pose">
+            <button type="button" class="btn" data-pose="fold" data-i18n="arm.fold" disabled>Fold</button>
+            <button type="button" class="btn" data-pose="hold" data-i18n="manual.hold" disabled>Hold position</button>
+            <button type="button" class="btn" id="wave-btn" data-i18n="wave" disabled>Wave</button>
+          </div>
+          <details class="adv torque-options" id="torque-options"><summary data-i18n="arm.release">Release torque</summary>
+            <p class="small" data-i18n="arm.fall"></p><button type="button" class="btn hold wide" data-release="right" disabled hidden><span class="fill"></span><span data-i18n="manual.release">Hold 2 s to release</span></button><button type="button" class="btn hold wide" data-release="left" disabled hidden><span class="fill"></span><span data-i18n="manual.release">Hold 2 s to release</span></button>
+          </details>
+          <p id="arms-err" class="err small" hidden></p>
+        </div>
         <div class="card skills-card">
           <div class="row head"><h3><i class="ri-robot-2-line"></i><span data-i18n="skills.title">Run a skill</span></h3><span id="skill-st" class="st"></span></div>
           <p id="skill-empty" class="small mute" data-i18n="skill.empty" hidden>No trained model installed.</p>
@@ -155,27 +193,6 @@
           <button id="skill-play" class="btn big primary wide" type="button"><i class="ri-play-fill"></i><span></span></button>
           <p id="skill-status" class="small mute"></p>
           <pre id="skill-tail" class="tail" hidden></pre>
-        </div>
-        <div class="card">
-          <div class="row head"><h3><span data-i18n="sec.manual">Manual control</span></h3><span id="arms-st" class="st"></span></div>
-          <div class="armgrid" id="arms"></div>
-          <div class="bothrow">
-            <label class="field grow" for="both-mode"><span data-i18n="both.title">Both arms</span>
-              <select id="both-mode">
-                <option value="each" data-i18n="both.each">Each its own leader</option>
-                <option value="one" data-i18n="both.one">Copy one leader</option>
-              </select></label>
-            <button id="both-go" class="btn" type="button"><i class="ri-play-fill"></i><span></span></button>
-          </div>
-          <p id="both-st" class="small mute"></p>
-          <details class="leaderline" id="leader-box">
-            <summary><span data-i18n="leader.title">Leader arm</span><span id="leader-sum" class="small mute"></span></summary>
-            <div class="row seg" id="leader-sides"><button class="btn" type="button" data-lside="right" data-i18n="arm.right">Right</button><button class="btn" type="button" data-lside="left" data-i18n="arm.left">Left</button><button class="btn" type="button" data-lside="both" data-i18n="leader.two" data-i18n-title="leader.two.tip" title="Two leader arms, one for each side">Both</button></div>
-            <button id="leader-btn" class="btn wide" type="button" data-op><i class="ri-usb-line"></i><span></span></button>
-            <p id="leader-st" class="small mute"></p>
-            <button id="wave-btn" class="btn wide" type="button" data-op><i class="ri-hand"></i><span data-i18n="wave">Wave</span></button>
-          </details>
-          <p id="arms-err" class="err small" hidden></p>
         </div>
       </section>
 

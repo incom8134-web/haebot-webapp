@@ -21,6 +21,18 @@ logs/
 # Impeccable design skill: the engine program is downloaded per machine, never committed
 .claude/skills/impeccable/scripts/bin/
 
+# Agent tooling vendored per machine, not part of this project
+.claude/skills/
+.claude/agents/
+.agents/
+.superdesign/
+
+# Scratch left behind by test runs and review rounds
+arm-test-temp/
+haebot-ux-study/
+docs/ui-review/
+*.patch
+
 # impeccable-ignore-start
 # Ephemeral output, runtime state, and per-dev overrides.
 # The **/ prefix covers .impeccable at the repo root or in a nested workspace.

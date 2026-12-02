@@ -3,26 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#09090b">
+<meta name="theme-color" content="#12071f">
 <title>HAEBOT Robot · Battery</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%A4%96%3C/text%3E%3C/svg%3E">
+<link rel="icon" href="haebot-mark.svg" type="image/svg+xml">
 <script src="theme.js"></script>
 <link rel="stylesheet" href="vendor/remixicon/remixicon.min.css">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="instruments.css">
 </head>
 <body class="batt">
 <header class="bar">
-  <div class="brand"><span class="logo" aria-hidden="true"><i class="ri-robot-2-fill"></i></span><span class="name">HAEBOT<small>ROBOT</small></span></div>
+  <div class="brand"><svg class="brand-wordmark" viewBox="34 156 1981 379" role="img" aria-label="HAEBOT"><use href="haebot-wordmark.svg#lockup"></use></svg></div>
   <a class="cell bat" id="battery" href="battery.html" aria-current="page" data-i18n-aria="bat.k" data-i18n-title="bat.manage" aria-label="Battery" title="Battery Management"><span class="k" data-i18n="bat.k">Battery</span><b><i id="bat-icon" class="ri-battery-line" aria-hidden="true"></i><span id="bat-pct">—</span></b></a>
   <div class="cells">
     <div class="cell"><span class="k" data-i18n="top.robot">Robot</span><b id="backend">...</b></div>
-    <div class="cell"><span class="k" data-i18n="top.link">Link</span><b id="link">...</b></div>
+    <div class="cell connection"><span class="k" data-i18n="top.link">Link</span><b id="link">...</b></div>
     <div class="cell"><span class="k" data-i18n="top.operator">Operator</span><b id="opstat">...</b></div>
   </div>
-  <nav class="toplinks">
-    <a class="toplink" href="./"><i class="ri-steering-2-line"></i><span data-i18n="dash.control">Control</span></a>
-    <a class="toplink" href="dashboard.html" data-i18n-title="dash.open"><i class="ri-dashboard-3-line"></i><span data-i18n="dash.open">Dashboard</span></a>
-    <a class="toplink" href="studio.html" data-i18n-title="studio.open"><i class="ri-lock-2-line"></i><span data-i18n="studio.open">Studio</span></a>
+  <nav class="route-rail" data-i18n-aria="ui.navigation" aria-label="Navigation">
+    <a href="./"><i aria-hidden="true" class="drive-mark"></i><span data-i18n="dash.control">Control</span></a>
+    <a href="dashboard.html"><i aria-hidden="true" class="ri-dashboard-3-line"></i><span data-i18n="dash.open">Dashboard</span></a>
+    <a href="studio.html"><i aria-hidden="true" class="ri-equalizer-line"></i><span data-i18n="studio.name">Studio</span></a>
+    <a href="battery.html" aria-current="page"><i aria-hidden="true" class="ri-battery-line"></i><span data-i18n="bat.k">Battery</span></a>
   </nav>
   <button id="theme-btn" class="iconbtn" type="button" data-i18n-title="theme" data-i18n-aria="aria.theme" aria-label="Switch theme"><i class="ri-sun-line"></i></button>
   <div class="lang"><button type="button" data-lang="en" data-i18n-aria="lang.en" aria-label="English">EN</button><button type="button" data-lang="ko" data-i18n-aria="lang.ko" aria-label="Korean">한</button></div>
@@ -35,8 +37,9 @@
 <div id="login" class="login">
   <form id="login-form" class="login-card" autocomplete="off">
     <label class="login-user">Username<input name="username" autocomplete="username" value="kiro"></label>
+    <div class="id-plate" aria-hidden="true"></div>
     <h2 data-i18n="login.title">Sign in</h2>
-    <p class="small mute" data-i18n="login.hint">One PIN for this robot. It stays signed in on this browser.</p>
+    <p class="small mute" data-i18n="login.hint">Enter the robot PIN to open the console.</p>
     <label class="field"><span data-i18n="login.label">PIN</span>
       <input id="login-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="32" required data-i18n-aria="aria.pin" aria-label="PIN"></label>
     <button class="btn primary big" type="submit"><span data-i18n="login.go">Sign in</span></button>
@@ -47,6 +50,7 @@
 <div id="banner" class="banner" hidden></div>
 
 <main class="bwrap">
+  <header class="page-title"><h1 data-i18n="bat.manage">Battery Management</h1></header>
   <section class="bhero">
     <div class="gauge" id="gauge" data-st="none" role="img" aria-label="Battery">
       <div class="gauge-hole">
@@ -55,7 +59,7 @@
       </div>
     </div>
     <div class="bmeta">
-      <h1 data-i18n="bat.manage">Battery Management</h1>
+      <h2 data-i18n="ui.charge">State of charge</h2>
       <p class="small mute" id="bat-sub"></p>
       <span class="chip" id="bat-source"></span>
     </div>
@@ -73,6 +77,10 @@
     <ul class="alerts" id="bat-alerts"></ul>
   </section>
 
+  <details class="dsec info-fold" id="battery-usage" data-remember>
+    <summary data-i18n="ui.battMore">Capacity, usage and estimates</summary>
+    <div class="tiles" id="usage-tiles"></div>
+  </details>
   <details class="dsec fold-setup" id="bat-setup">
     <summary><span data-i18n="bat.setup">Setup</span></summary>
     <p data-i18n="bat.setup.lead">The Matek board is a TI INA228. It measures voltage, current, power, energy, charge and the chip temperature. It does not measure percent, health or cycles. This page estimates those three.</p>
