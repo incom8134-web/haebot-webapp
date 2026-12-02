@@ -31,7 +31,7 @@ function setBtn(el, text, icon) {
   if (i && icon) i.className = icon;
 }
 
-const state = { ws: null, open: false, server: null, robot: null, rtt: null, scan: null, cams: {} };
+const state = { ws: null, open: false, server: null, robot: null, rtt: null, scan: null };
 const input = {
   keys: new Set(),
   move: { x: 0, y: 0, active: false },   // left on-screen stick
@@ -56,7 +56,7 @@ function connect() {
     name: () => Kiro.deviceName(),
     onOpen(ws) { state.ws = ws; state.open = true; render(); },
     onClose() {
-      state.open = false; state.server = null; state.rtt = null; state.ws = null;
+      state.open = false; state.robot = null; state.server = null; state.rtt = null; state.ws = null;
       if (leader.on) leader.paused = true;   // Wi-Fi lost: keep the leader arm open; the robot's bridge holds the arm
       dropInputs(); render();
     },
@@ -131,6 +131,10 @@ function setupStick(el, target, horizontalOnly) {
     const d = Math.hypot(dx, dy);
     if (d > lim) { dx *= lim / d; dy *= lim / d; }
     knob.style.transform = `translate(${dx}px, ${dy}px)`;
+    if (!horizontalOnly) {
+      el.style.setProperty("--stick-heading", Math.atan2(dx, -dy) + "rad");
+      el.style.setProperty("--stick-strength", Math.min(d / lim, 1));
+    }
     target.x = dx / lim; target.y = dy / lim;
   };
   const end = () => {
@@ -138,7 +142,8 @@ function setupStick(el, target, horizontalOnly) {
     knob.style.transform = ""; el.classList.remove("active");
   };
   el.addEventListener("pointerdown", (e) => {
-    if (!isOperator()) return;
+    if (!isOperator() || state.server.estop || state.server.base_stopped || pid !== null) return;
+    if (e.pointerType === "touch" && e.target !== knob) return;
     pid = e.pointerId; el.setPointerCapture(pid);
     target.active = true; el.classList.add("active");
     set(e.clientX, e.clientY); e.preventDefault();
@@ -149,6 +154,25 @@ function setupStick(el, target, horizontalOnly) {
   }
   return end;
 }
+const viewOptions = document.querySelector(".view-options");
+$("show-map").addEventListener("change", () => {
+  document.querySelector(".inset.glass").hidden = !$("show-map").checked;
+  if ($("show-map").checked) drawMap();
+});
+$("wrist-cameras").addEventListener("toggle", renderCams);
+$("show-demo-camera").addEventListener("change", render);
+document.addEventListener("pointerdown", (event) => {
+  if (!viewOptions.contains(event.target)) viewOptions.open = false;
+});
+viewOptions.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    viewOptions.open = false;
+    viewOptions.querySelector("summary").focus();
+  }
+});
+
 const endMove = setupStick($("stick-move"), input.move, false);
 const endTurn = setupStick($("stick-turn"), input.turn, true);
 
@@ -387,42 +411,101 @@ const robotLeader = (side) => {
   return !!l && l.state !== "missing";
 };
 const laptopTele = (side) => leader.on && (leader.side === side || leader.side === "both");
-function teleClick(side) {
-  if (jobRunning("teleop_" + side)) { send({ t: "teleop", side, on: false }); return; }
-  if (laptopTele(side)) { leaderStop(""); return; }
-  if (robotLeader(side)) { send({ t: "teleop", side, on: true }); return; }
-  if (leader.on) { showNote(t("leader.busy"), true); return; }   // the other laptop leader runs: stop it first
-  leader.side = side;
-  try { localStorage.setItem("kiro-leader-side", side); } catch (e) { /* private window */ }
-  leaderStart();
+const armTarget = () => document.querySelector("input[name=arm-target]:checked").value;
+const armLabel = side => t(side === "both" ? "both.title" : "arm." + side);
+function armRoute(side) {
+  if (side === "both" && $("both-mode").value === "one") return "mirror";
+  const hasRobotLeaders = side === "both" ? robotLeader("right") && robotLeader("left") : robotLeader(side);
+  return $("arm-source").value === "auto" && hasRobotLeaders ? "robot" : "usb";
 }
-// Both arms: one choice. "each" is a leader per arm. "one" is the grey leader copied onto both.
-const eachLeadersOn = () => (jobRunning("teleop_right") && jobRunning("teleop_left")) || (laptopTele("right") && laptopTele("left"));
-function stopEach() {
-  if (laptopTele("right") && laptopTele("left")) { leaderStop(""); return; }
-  for (const side of ["right", "left"]) if (jobRunning("teleop_" + side)) send({ t: "teleop", side, on: false });
+function armOccupied(side) {
+  return following() || (side === "both"
+    ? leader.on || jobRunning("teleop_right") || jobRunning("teleop_left")
+    : laptopTele(side) || jobRunning("teleop_" + side));
 }
-function startEach() {
-  if (!(robotLeader("right") && robotLeader("left"))) {
-    if (leader.on) { showNote(t("leader.busy"), true); return; }
-    leader.side = "both";
-    try { localStorage.setItem("kiro-leader-side", "both"); } catch (e) { /* private window */ }
-    leaderStart();
-    return;
+function renderManual() {
+  const side = armTarget(), both = side === "both", r = state.robot;
+  const me = isOperator(), stopped = !!state.server?.estop;
+  const locked = !!r && side !== "right" && !r.left_arm_ok;
+  const allowed = !!r && me && !stopped && !locked;
+  if (both && following()) $("both-mode").value = "one";
+  if (both && jobRunning("teleop_right") && jobRunning("teleop_left")) $("both-mode").value = "each";
+  const mirror = both && $("both-mode").value === "one";
+  const route = armRoute(side);
+  const occupied = armOccupied(side);
+  const board = r?.health?.boards?.[side + "_follower"];
+  const issues = [];
+  if (!state.open) issues.push(t("link.offline"));
+  else if (stopped) issues.push(t("hint.estop"));
+  else if (!me) issues.push(t("manual.view"));
+  if (locked) issues.push(t("arm.leftblocked"));
+  else if (board?.state === "missing") issues.push(t("arm.missing"));
+  else if (board?.state === "silent") issues.push(t("arm.nopower"));
+  else if (Number.isFinite(board?.vmin)) issues.push(board.vmin + " V");
+  $("arm-feedback").textContent = issues.join(" · ");
+  $("arm-recal").hidden = !locked;
+  if (!locked) $("arm-recal").open = false;
+  $("arm-pair").hidden = !both;
+  $("both-mode").disabled = occupied || leader.starting;
+  $("leader-box").hidden = mirror;
+  $("arm-source").disabled = occupied || leader.starting;
+  for (const radio of document.querySelectorAll("input[name=arm-target]")) radio.disabled = leader.starting;
+  const routeText = route === "mirror" ? "routeMirror" : route === "usb" ? (both ? "routeUSB2" : "routeUSB") : (both ? "routeRobot2" : "routeRobot");
+  $("arm-route").textContent = t("manual." + routeText, {arm:armLabel(side)});
+  const button = $("arm-follow");
+  // A second independent Jetson leader may join an already-running single side.
+  const canAddSide = both && route === "robot" && !following() && !leader.on &&
+    jobRunning("teleop_right") !== jobRunning("teleop_left");
+  button.hidden = occupied && !canAddSide;
+  $("arm-route").hidden = button.hidden;
+  button.disabled = !allowed || leader.starting || (route === "usb" && leader.on) || (route === "mirror" && leader.on);
+  button.textContent = t(leader.starting ? "manual.waiting" : route !== "usb" ? "manual.start" : both ? "manual.connect2" : "manual.connect");
+  const paired = both && jobRunning("teleop_right") && jobRunning("teleop_left");
+  for (const stop of document.querySelectorAll("[data-stop-arm]")) {
+    const key = stop.dataset.stopArm;
+    const active = key === "usb" ? leader.on : key === "mirror" ? following() : key === "both" ? paired : !paired && jobRunning("teleop_" + key);
+    stop.hidden = !active;
+    stop.disabled = !me;
+    stop.textContent = t("manual.stop", {arm:armLabel(key === "usb" ? leader.side : key === "mirror" ? "both" : key)});
   }
-  for (const side of ["right", "left"]) if (!jobRunning("teleop_" + side)) send({ t: "teleop", side, on: true });
-}
-$("both-go").addEventListener("click", () => {
-  const each = eachLeadersOn(), one = following();
-  if (each || one) {
-    if (one) send({ t: "follow", on: false });
-    if (each) stopEach();
-    return;
+  $("leader-st").textContent = leader.paused ? t("leader.paused") : leader.on ? t("leader.live", { arm:armLabel(leader.side), n:leader.ok, state:r?.bridge?.state || "…" })
+    : route === "usb" && !LeaderArm.supported() ? t(location.protocol === "https:" ? "leader.browser" : "leader.https", {url:`https://${location.host}`}) : "";
+  $("arm-pose").hidden = both;
+  for (const el of document.querySelectorAll("[data-pose]")) el.disabled = !allowed || both;
+  $("wave-btn").hidden = side !== "right";
+  $("wave-btn").disabled = side !== "right" || !allowed || leader.on || following() || r?.bridge?.mode === "wave" && r.bridge.running;
+  $("torque-options").hidden = both;
+  for (const el of document.querySelectorAll("[data-release]")) {
+    el.hidden = el.dataset.release !== side;
+    // Torque-off is also available to an operator when the left arm is calibration-locked.
+    el.disabled = !me || !r || el.hidden;
   }
-  if ($("both-mode").value === "one") send({ t: "follow", on: true });
-  else startEach();
+}
+for (const radio of document.querySelectorAll("input[name=arm-target]")) radio.addEventListener("change", () => {
+  $("torque-options").open = false;
+  renderManual();
 });
-$("leader-btn").addEventListener("click", () => (leader.on ? leaderStop() : leaderStart()));
+for (const id of ["arm-source","both-mode"]) $(id).addEventListener("change", renderManual);
+$("arm-follow").addEventListener("click", () => {
+  const target = armTarget(), route = armRoute(target);
+  if ($("arm-follow").disabled || $("arm-follow").hidden) return;
+  if (route === "mirror") send({ t: "follow", on: true });
+  else if (route === "usb") { leader.side = target; leaderStart(); }
+  else for (const side of target === "both" ? ["right","left"] : [target]) {
+    if (!jobRunning("teleop_" + side)) send({ t: "teleop", side, on: true });
+  }
+});
+for (const btn of document.querySelectorAll("[data-stop-arm]")) btn.addEventListener("click", () => {
+  const key = btn.dataset.stopArm;
+  if (key === "usb") leaderStop("");
+  else if (key === "mirror") send({ t: "follow", on: false });
+  else for (const side of key === "both" ? ["right","left"] : [key]) send({ t: "teleop", side, on: false });
+});
+for (const btn of document.querySelectorAll("[data-pose]")) btn.addEventListener("click", () => {
+  send({ t: "arm", side: armTarget(), action: btn.dataset.pose });
+});
+for (const btn of document.querySelectorAll("[data-release]")) Kiro.holdButton(btn, () =>
+  Kiro.confirmSend(send, "arm:release", { t: "arm", side: btn.dataset.release, action: "release" }));
 
 // Tabs in the dock: Drive, Arms, Voice, System. The last one used is remembered.
 function showTab(name) {
@@ -479,7 +562,7 @@ holdButton($("shutdown"), () => Kiro.confirmSend(send, "system:shutdown", { t: "
 holdButton($("reboot"), () => Kiro.confirmSend(send, "system:reboot", { t: "system", action: "reboot" }));
 
 function showNote(text, isError) {
-  if (!text) return;
+  if (!text || (!isError && Kiro.serverText(text) === t("err.gotcontrol"))) return;
   const known = { "LEFT_BLOCKED": "arm.leftblocked", "TWO_ARM": "fm.noplay.both", "LEFT_ARM": "fm.noplay.left", "NO_FIT": "fm.noplay.other",
     "LIDAR_MISSING": "base.nolidar", "NO_MIC": "voice.nomic" };
   const n = $("note");
@@ -493,11 +576,7 @@ function renderHintNote() { /* the PIN is not shown on the page */ }
 
 // -------------------------------------------------------------------- render
 function renderLink() {
-  const el = $("link");
-  if (!state.open) { el.textContent = t("link.offline"); el.className = ""; return; }
-  if (state.rtt == null) { el.textContent = t("link.connecting"); el.className = ""; return; }
-  el.textContent = `${Math.round(state.rtt)} ms`;
-  el.className = state.rtt < 150 ? "accent" : "";
+  Kiro.renderLink(state.open, state.rtt);
 }
 
 function render() {
@@ -507,10 +586,11 @@ function render() {
   for (const b of document.querySelectorAll(".lang button")) b.classList.toggle("on", b.dataset.lang === LANG);
   renderLink();
 
+
   $("backend").textContent = s ? t(s.backend === "ros" ? "be.ros" : "be.mock") : "...";
-  Kiro.renderBattery(state.robot && state.robot.battery);
+  Kiro.renderBattery(state.open && state.robot && state.robot.battery);
   const op = $("opstat");
-  op.textContent = !s || !s.operator ? t("op.none") : me ? t("op.you") : t("op.other", { name: s.operator.name });
+  op.textContent = !s || !s.operator ? t("op.none") : me ? t("ui.self") : t("op.other", { name: s.operator.name });
   op.className = me ? "accent" : "";
 
   $("take-box").hidden = me;
@@ -542,10 +622,12 @@ function render() {
     banner.hidden = true;
   }
 
-  const cmd = s ? s.cmd : { vx: 0, vy: 0, wz: 0 };
-  $("vx").textContent = cmd.vx.toFixed(2);
-  $("vy").textContent = cmd.vy.toFixed(2);
-  $("wz").textContent = cmd.wz.toFixed(2);
+  for (const axis of ["vx", "vy", "wz"]) {
+    const command = s?.cmd?.[axis];
+    const measured = s?.odom?.[axis];
+    $(axis).textContent = Number.isFinite(command) ? command.toFixed(2) : "—";
+    $("odom-" + axis).textContent = Number.isFinite(measured) ? measured.toFixed(2) : "—";
+  }
 
   // Obstacle stop of the server: on / off, and whether it is holding the robot right now
   const gd = (s && s.guard) || { on: false, lidar: false, block: [] };
@@ -560,15 +642,15 @@ function render() {
     : s.backend === "ros" && rob.lidar_measured === false ? t("guard.unmeasured") : !gd.lidar ? t("guard.nolidarnote")
     : rg && jobRunning("base") ? t("guard.robot", { st: rg }) : "";
 
-  const hint = !me ? t("hint.viewer") : stopped ? t("hint.estop") : s.need_neutral ? t("hint.neutral")
+  const hint = !state.open ? t("link.offline") : !me ? t("hint.viewer") : stopped ? t("hint.estop") : s.need_neutral ? t("hint.neutral")
     : held ? held
-    : !jobRunning("base") && s.backend === "ros" ? t("hint.nobase")
+    : (s.base_stopped || (!jobRunning("base") && s.backend === "ros")) ? t("hint.nobase")
     : state.robot && state.robot.wheels === "off" ? t("st.nowheels") : "";
   $("hint").textContent = hint;
   $("hint").hidden = !hint;
   $("hint").classList.toggle("warn", !!hint && me);
-  $("stick-move").classList.toggle("off", !me);
-  $("stick-turn").classList.toggle("off", !me);
+  $("stick-move").classList.toggle("off", !me || stopped || !!s?.base_stopped);
+  $("stick-turn").classList.toggle("off", !me || stopped || !!s?.base_stopped);
   for (const el of document.querySelectorAll("[data-op]")) el.disabled = !me;
 
   const o = s && s.odom;
@@ -611,9 +693,10 @@ function failTail(el, job) {
 }
 
 function renderRobot() {
-  Kiro.renderBattery(state.robot && state.robot.battery);
+  renderCams();
+  Kiro.renderBattery(state.open && state.robot && state.robot.battery);
   const r = state.robot;
-  if (!r) return;
+  if (!r) { renderManual(); return; }
   const me = isOperator();
   const s = state.server;
   const estop = !!(s && s.estop);
@@ -634,37 +717,7 @@ function renderRobot() {
     : t("base.rates", { odom: Math.round(rates.odom_hz), scan: Math.round(rates.scan_hz) });
   $("base-st").className = "st" + (baseOn && r.wheels === "ok" ? " live" : "");
 
-  // Arms: one row each. Release torque stays a hold-to-confirm, quieter than the other buttons.
-  const b = (r.health && r.health.boards) || {};
-  const armCol = (side) => {
-    const blocked = side === "left" && !r.left_arm_ok;
-    const tele = jobRunning("teleop_" + side) || laptopTele(side);
-    const f = b[side + "_follower"];
-    const off = !me || blocked ? "disabled" : "";
-    const status = f && f.state === "missing" ? t("arm.missing")
-      : f && f.state === "ok" ? `${f.vmin ?? "-"} V` : f && f.state === "silent" ? t("arm.nopower") : "";
-    const badge = blocked
-      ? `<span class="badge lock">${esc(t("arm.locked.badge"))}</span><a class="recal" href="/studio.html" title="${esc(t("fix.leftlock"))}">${esc(t("arm.recal"))}</a>`
-      : `<span class="badge">${esc(status)}</span>`;
-    return `<div class="armrow">
-      <div class="row armname"><b>${esc(t("arm." + side))}</b>${badge}</div>
-      <div class="armacts">
-        <button class="btn${tele ? " on" : ""}" type="button" data-tele="${side}" title="${esc(t("arm.teleop.hint"))}" ${off}>${esc(t(tele ? "arm.teleop.off" : "arm.teleop.on"))}</button>
-        <button class="btn" type="button" data-arm="${side}" data-act="fold" ${off}>${esc(t("arm.fold"))}</button>
-        <button class="btn" type="button" data-arm="${side}" data-act="hold" ${off}>${esc(t("arm.hold"))}</button>
-        <button class="btn quiet hold" type="button" data-arm="${side}" data-act="release" title="${esc(t("arm.fall"))}" ${me ? "" : "disabled"}><span class="fill"></span>${esc(t("arm.release"))}</button>
-      </div></div>`;
-  };
-  const arms = $("arms");
-  const html = armCol("right") + armCol("left");
-  if (arms.dataset.html !== html) {
-    arms.innerHTML = html; arms.dataset.html = html;
-    for (const el of arms.querySelectorAll("[data-tele]")) el.addEventListener("click", () => teleClick(el.dataset.tele));
-    for (const el of arms.querySelectorAll("[data-act]")) {
-      if (el.dataset.act === "release") holdButton(el, () => Kiro.confirmSend(send, "arm:release", { t: "arm", side: el.dataset.arm, action: "release" }));
-      else el.addEventListener("click", () => send({ t: "arm", side: el.dataset.arm, action: el.dataset.act }));
-    }
-  }
+  const b = r.health?.boards || {};
   const armJobs = ["teleop_right", "teleop_left", "arm_right", "arm_left", "bridge", "record"].map((n) => J[n]).filter(Boolean);
   const anyArm = armJobs.some((j) => j.running);
   $("arms-st").textContent = anyArm ? t("st.busy") : "";
@@ -680,35 +733,7 @@ function renderRobot() {
     leader.paused = false; leader.sawRunning = false;
     send({ t: "leader", on: true, side: leader.side });
   } else if (leader.on && !leader.paused && (!me || (leader.sawRunning && !br.running))) leaderStop("");
-  setBtn($("leader-btn"), t(leader.on ? "leader.stop" : "leader.use"), leader.on ? "ri-stop-fill" : "ri-usb-line");
-  $("leader-btn").classList.toggle("on", leader.on);
-  for (const b of document.querySelectorAll("[data-lside]")) {
-    b.classList.toggle("on", b.dataset.lside === leader.side);
-    b.disabled = !me || leader.on || ((b.dataset.lside !== "right") && !r.left_arm_ok);
-  }
-  $("leader-sum").textContent = leader.on ? t("st.on") : t("leader.sum");
-  if (leader.on) $("leader-box").open = true;
-  $("leader-st").textContent = leader.on && leader.paused ? t("leader.paused") : leader.on ? t("leader.live", { arm: t(leader.side === "both" ? "leader.two" : "arm." + leader.side), n: leader.ok, state: br.state || "..." })
-    : !LeaderArm.supported() ? t(location.protocol === "https:" ? "leader.browser" : "leader.https", { url: `https://${location.host}` })
-    : "";
-  const waving = !!(br.running && br.mode === "wave");
-  const follows = following();
-  const eachOn = eachLeadersOn();
-  $("wave-btn").disabled = !me || leader.on || waving || follows || estop;
-  $("wave-btn").classList.toggle("on", waving);
-  if (follows) $("both-mode").value = "one";
-  else if (eachOn) $("both-mode").value = "each";
-  const bothOn = follows || eachOn;
-  $("both-mode").disabled = !me || bothOn;
-  const go = $("both-go");
-  const mode = $("both-mode").value;
-  go.disabled = !me || (!bothOn && (!r.left_arm_ok || estop || (mode === "one" && leader.on)));
-  go.classList.toggle("on", bothOn);
-  setBtn(go, t(bothOn ? "both.stop" : "both.start"), bothOn ? "ri-stop-fill" : "ri-play-fill");
-  go.title = !r.left_arm_ok ? t("both.locked.tip") : t(mode === "one" ? "both.one.tip" : "both.each.tip");
-  $("both-mode").title = go.title;
-  $("both-st").textContent = follows ? t("follow.live") : eachOn ? t("both.each.live") : "";
-  $("both-st").className = "small " + (bothOn ? "accent" : "mute");
+  renderManual();
 
   // Voice
   const vOn = jobRunning("voice");
@@ -843,7 +868,6 @@ function renderRobot() {
   }
   $("health").innerHTML = rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join("");
 
-  renderCams();
   for (const el of document.querySelectorAll("[data-op]")) if (!["talk", "wave-btn"].includes(el.id)) el.disabled = !me;
 
   tabDot("drive", baseOn, !$("base-err").hidden);
@@ -853,42 +877,27 @@ function renderRobot() {
 }
 
 // ------------------------------------------------------------------ cameras
-/* Main camera on top, the two hand cameras below it. Each view shows its stream or why not. */
+/* A stock photo identifies an unavailable main feed. Wrist views report their own status. */
 function renderCams() {
   const cams = (state.robot && state.robot.cams) || [];
+  const mockCamera = c => c?.simulated ?? (state.server?.backend === "mock");
+  $("demo-camera-option").hidden = !mockCamera(cams.find(c => c.key === "top"));
   for (const view of document.querySelectorAll(".view[data-cam]")) {
     const key = view.dataset.cam;
     const c = cams.find((x) => x.key === key);
-    const img = view.querySelector(":scope > img.cam"), empty = view.querySelector(":scope > .empty"), msg = view.querySelector(":scope > .empty .msg");
-    if (img) img.alt = t("cam." + key);
-    const why = !c ? t("cam.notconfigured") : !c.present ? t("cam.notconnected") : c.paused_by ? t("cam.inuse") : "";
-    if (why) {
-      if (state.cams[key]) { img.removeAttribute("src"); state.cams[key] = false; }
-      img.hidden = true; empty.hidden = false; msg.textContent = why;
-      empty.title = c && c.reason && c.reason !== "정상" ? c.reason : "";
-      continue;
-    }
-    if (c.error) {   // the server could not open it (another program has it): say so, retry every 5 s
-      empty.hidden = false; img.hidden = true; msg.textContent = t("cam.busy");
-      const now = Date.now();
-      if (!state.cams[key + ":retry"] || now - state.cams[key + ":retry"] > 5000) {
-        state.cams[key + ":retry"] = now;
-        img.src = `/camera/${encodeURIComponent(key)}.mjpg?t=${now}`;
-        state.cams[key] = true;
-      }
-      continue;
-    }
-    if (!state.cams[key]) {
-      state.cams[key] = true;
-      img.onerror = () => {   // stream ended (camera busy or server restarting): say so, try again shortly
-        state.cams[key] = false; img.hidden = true; empty.hidden = false; msg.textContent = t("cam.connecting");
-        setTimeout(renderCams, 2000);
-      };
-      img.src = `/camera/${encodeURIComponent(key)}.mjpg?t=${Date.now()}`;
-    }
-    img.hidden = false; empty.hidden = true;
-    const tag = view.querySelector(":scope > .tag .tagtext");
-    if (tag) { tag.textContent = t("cam." + key); tag.title = c.auto ? `${t("cam.auto")} ${c.auto}` : ""; }
+    const isDemoPhoto = key === "top" && mockCamera(c) && !$("show-demo-camera").checked;
+    let reason = "";
+    if (!state.open) reason = "link.offline";
+    else if (key !== "top" && !$("wrist-cameras").open) reason = "b.cams.off";
+    else if (!c) reason = "cam.notconfigured";
+    else if (!c.present) reason = "cam.notconnected";
+    else if (c.paused_by) reason = "cam.inuse";
+    else if (isDemoPhoto) reason = "ui.simView";
+    Kiro.cameraFrame(view, key, reason, c?.error, c);
+    const title = view.querySelector(".tagtext");
+    if (title && key === "top") title.textContent = t(mockCamera(c) && !reason ? "ui.simView" : "cam.top");
+    const tag = view.querySelector(":scope > .tag");
+    tag.title = c?.auto ? `${t("cam.auto")} ${c.auto}` : "";
   }
 }
 
@@ -986,15 +995,8 @@ $("say-box").addEventListener("submit", (e) => {
 /* Plug the leader arm into this laptop's USB and press the button. The browser finds the
  * servo board, reads the six joints 30 times per second and sends them to the robot, which
  * moves the follower arm through the old twin_bridge (limits, speed ramp, hold on silence). */
-const leader = { arms: {}, on: false, side: "right", ok: 0, fail: 0, sawRunning: false, paused: false };
+const leader = { starting: false, arms: {}, on: false, side: "right", ok: 0, fail: 0, sawRunning: false, paused: false };
 // Leader arm(s) plugged into this laptop: right, left, or both (two leaders). Each moves the arm of its own side.
-try { leader.side = ["right", "left", "both"].includes(localStorage.getItem("kiro-leader-side")) ? localStorage.getItem("kiro-leader-side") : "right"; } catch (e) { /* private window */ }
-for (const b of document.querySelectorAll("[data-lside]")) b.addEventListener("click", () => {
-  if (leader.on) return;                     // stop the leader arm first
-  leader.side = b.dataset.lside;
-  try { localStorage.setItem("kiro-leader-side", leader.side); } catch (e) { /* private window */ }
-  renderRobot();
-});
 const FEETECH_FILTERS = () => FEETECH_VENDORS.map((v) => ({ usbVendorId: v }));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -1044,6 +1046,9 @@ async function leaderStart() {
     showNote(t(location.protocol === "https:" ? "leader.browser" : "leader.https", { url: `https://${location.host}` }), true);
     return;
   }
+  if (leader.starting || leader.on) return;
+  leader.starting = true;
+  renderManual();
   const sides = leader.side === "both" ? ["right", "left"] : [leader.side];
   try {
     let arms = await grantedLeaders();
@@ -1069,12 +1074,19 @@ async function leaderStart() {
         delete map[other];
       }
     }
+    if (!isOperator() || state.server?.estop || (leader.side !== "right" && !state.robot?.left_arm_ok)) {
+      await closeAll(Object.values(map));
+      return;
+    }
     Object.assign(leader, { arms: map, on: true, ok: 0, fail: 0, sawRunning: false });
     send({ t: "leader", on: true, side: leader.side });
     renderRobot();
     leaderLoop();
   } catch (e) {
     if (e && e.name !== "NotFoundError") showNote(String((e && e.message) || e), true);   // NotFoundError = chooser closed
+  } finally {
+    leader.starting = false;
+    renderManual();
   }
 }
 
@@ -1110,5 +1122,4 @@ if (LeaderArm.supported()) navigator.serial.addEventListener("disconnect", () =>
 
 applyStrings();
 render();
-connect();
-Kiro.bindLogin({ onLogin() { state.cams = {}; if (link) link.reconnect(); } });
+Kiro.bindLogin({ onReady: connect });

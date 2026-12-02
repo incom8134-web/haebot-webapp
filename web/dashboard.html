@@ -3,27 +3,30 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#09090b">
+<meta name="theme-color" content="#12071f">
 <title>HAEBOT Robot · Dashboard</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%A4%96%3C/text%3E%3C/svg%3E">
+<link rel="icon" href="haebot-mark.svg" type="image/svg+xml">
 <script src="theme.js"></script>
 <link rel="stylesheet" href="vendor/remixicon/remixicon.min.css">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="instruments.css">
 </head>
 <body class="dash">
 <header class="bar">
-  <div class="brand"><span class="logo" aria-hidden="true"><i class="ri-robot-2-fill"></i></span><span class="name">HAEBOT<small>ROBOT</small></span></div>
+  <div class="brand"><svg class="brand-wordmark" viewBox="34 156 1981 379" role="img" aria-label="HAEBOT"><use href="haebot-wordmark.svg#lockup"></use></svg></div>
   <a class="cell bat" id="battery" href="battery.html" data-i18n-aria="bat.k" data-i18n-title="bat.manage" aria-label="Battery" title="Battery Management"><span class="k" data-i18n="bat.k">Battery</span><b><i id="bat-icon" class="ri-battery-line" aria-hidden="true"></i><span id="bat-pct">—</span></b></a>
   <div class="cells">
     <div class="cell"><span class="k" data-i18n="top.robot">Robot</span><b id="backend">...</b></div>
-    <div class="cell"><span class="k" data-i18n="top.link">Link</span><b id="link">...</b></div>
+    <div class="cell connection"><span class="k" data-i18n="top.link">Link</span><b id="link">...</b></div>
     <div class="cell"><span class="k" data-i18n="top.operator">Operator</span><b id="opstat">...</b></div>
     <div class="cell"><span class="k" data-i18n="d.uptime">Uptime</span><b id="uptime">...</b></div>
     <div class="cell"><span class="k" data-i18n="d.devices">Devices</span><b id="devices">...</b></div>
   </div>
-  <nav class="toplinks">
-    <a class="toplink" href="./"><i class="ri-steering-2-line"></i><span data-i18n="dash.control">Control</span></a>
-    <a class="toplink" href="studio.html" data-i18n-title="studio.open"><i class="ri-lock-2-line"></i><span data-i18n="studio.open">Studio</span></a>
+  <nav class="route-rail" data-i18n-aria="ui.navigation" aria-label="Navigation">
+    <a href="./"><i aria-hidden="true" class="drive-mark"></i><span data-i18n="dash.control">Control</span></a>
+    <a href="dashboard.html" aria-current="page"><i aria-hidden="true" class="ri-dashboard-3-line"></i><span data-i18n="dash.open">Dashboard</span></a>
+    <a href="studio.html"><i aria-hidden="true" class="ri-equalizer-line"></i><span data-i18n="studio.name">Studio</span></a>
+    <a href="battery.html"><i aria-hidden="true" class="ri-battery-line"></i><span data-i18n="bat.k">Battery</span></a>
   </nav>
   <button id="theme-btn" class="iconbtn" type="button" data-i18n-title="theme" data-i18n-aria="aria.theme" aria-label="Switch theme"><i class="ri-sun-line"></i></button>
   <div class="lang"><button type="button" data-lang="en" data-i18n-aria="lang.en" aria-label="English">EN</button><button type="button" data-lang="ko" data-i18n-aria="lang.ko" aria-label="Korean">한</button></div>
@@ -36,8 +39,9 @@
 <div id="login" class="login">
   <form id="login-form" class="login-card" autocomplete="off">
     <label class="login-user">Username<input name="username" autocomplete="username" value="kiro"></label>
+    <div class="id-plate" aria-hidden="true"></div>
     <h2 data-i18n="login.title">Sign in</h2>
-    <p class="small mute" data-i18n="login.hint">One PIN for this robot. It stays signed in on this browser.</p>
+    <p class="small mute" data-i18n="login.hint">Enter the robot PIN to open the console.</p>
     <label class="field"><span data-i18n="login.label">PIN</span>
       <input id="login-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="32" required data-i18n-aria="aria.pin" aria-label="PIN"></label>
     <button class="btn primary big" type="submit"><span data-i18n="login.go">Sign in</span></button>
@@ -47,14 +51,15 @@
 
 <div id="banner" class="banner" hidden></div>
 
-<div class="dwrap">
+<div class="dwrap"><header class="page-title"><h1 data-i18n="dash.open">Dashboard</h1><nav><a href="#chk-title" data-i18n="chk.title">System check</a><a href="#trend-group" data-i18n="ui.trends">Trends</a><a href="#program-list" data-i18n="d.programs">Programs</a></nav></header>
+<div class="tiles" id="tiles"></div>
   <details class="liveview" id="d-live">
   <summary><span><span data-i18n="d.live">Live view: cameras, lidar and server log</span></span><span class="mute small" id="live-hint"></span></summary>
   <div class="livegrid">
   <div class="quad">
     <section class="qbox" data-cam="top">
       <div class="qhead"><span><span data-i18n="cam.top">Main camera</span></span><button id="cam-pause" class="qbtn" type="button" aria-pressed="false"><i class="ri-pause-fill"></i><span data-i18n="cam.pause">Pause cameras</span></button></div>
-      <div class="qbody"><img class="cam" alt="" hidden><div class="empty"><i class="ri-camera-off-line"></i><span class="msg"></span></div></div>
+      <div class="qbody"><img class="cam" alt="" hidden><div class="empty camera-fallback"><div class="photo-caption"><span data-i18n="ui.photo">Stock photo</span><span class="msg"></span></div></div></div>
     </section>
     <section class="qbox">
       <div class="qhead"><span><span data-i18n="d.lidarview">Lidar</span></span><span id="scan-src" class="mute"></span></div>
@@ -70,10 +75,10 @@
     </section>
   </div>
   <!-- the server log, live, in a terminal window -->
-  <section class="term">
+  <details class="log-drawer"><summary data-i18n="d.term">Server log</summary><section class="term">
     <div class="term-bar"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><span class="term-title">haebot — <span data-i18n="d.term">server log</span></span><span id="term-live" class="term-live"></span></div>
-    <div class="term-wrap"><div id="term" class="term-body" role="log"><div class="tl prompt" id="term-prompt"><span class="ps" data-i18n="term.prompt">haebot@jetson</span> <span class="cwd">~</span> % <span class="cursor"></span></div></div></div>
-  </section>
+    <div class="term-wrap"><div id="term" class="term-body" role="log"><div id="term-prompt" hidden></div></div></div>
+  </section></details>
   </div>
   </details>
 
@@ -83,41 +88,42 @@
     <div class="chk-grid" id="chk-grid"></div>
   </section>
 
-  <div class="tiles" id="tiles"></div>
 
-  <div class="charts">
-    <section class="chart-card"><div class="dhead"><span><span data-i18n="c.cpugpu">CPU and GPU</span></span><span class="mute">%</span></div><div class="chart-box"><canvas id="ch-cpugpu"></canvas><div class="empty" hidden></div></div></section>
-    <section class="chart-card"><div class="dhead"><span><span data-i18n="c.cores">CPU per core</span></span><span class="mute">%</span></div><div class="chart-box"><canvas id="ch-cores"></canvas><div class="empty" hidden></div></div></section>
-    <section class="chart-card"><div class="dhead"><span><span data-i18n="c.temps">Temperatures</span></span><span class="mute">°C</span></div><div class="chart-box"><canvas id="ch-temps"></canvas><div class="empty" hidden></div></div></section>
-    <section class="chart-card"><div class="dhead"><span><span data-i18n="c.power">Power</span></span><span class="mute">W</span></div><div class="chart-box"><canvas id="ch-power"></canvas><div class="empty" hidden></div></div></section>
-    <section class="chart-card"><div class="dhead"><span><span data-i18n="c.speed">Robot speed</span></span><span class="mute">m/s</span></div><div class="chart-box"><canvas id="ch-speed"></canvas><div class="empty" hidden></div></div></section>
-    <section class="chart-card"><div class="dhead"><span><span data-i18n="c.net">Wi-Fi traffic</span></span><span class="mute">KB/s</span></div><div class="chart-box"><canvas id="ch-net"></canvas><div class="empty" hidden></div></div></section>
-    <section class="chart-card"><div class="dhead"><span><span data-i18n="c.sides">Nearest object by side</span></span><span class="mute">m</span></div><div class="chart-box"><canvas id="ch-sides"></canvas><div class="empty" hidden></div></div></section>
-    <section class="chart-card"><div class="dhead"><span><span data-i18n="c.svolt">Servo voltage per board</span></span><span class="mute">V</span></div><div class="chart-box"><canvas id="ch-svolt"></canvas><div class="empty" hidden></div></div></section>
-    <section class="chart-card"><div class="dhead"><span><span data-i18n="c.stemp">Servo temperature per joint</span></span><span class="mute">°C</span></div><div class="chart-box"><canvas id="ch-stemp"></canvas><div class="empty" hidden></div></div></section>
-  </div>
 
-  <div class="lower">
-    <section class="dsec" id="battery-card">
-      <h2><span data-i18n="bat.title">Battery</span></h2>
+  <details class="host-readings" id="host-telemetry" data-remember><summary data-i18n="ui.compute">Jetson telemetry</summary><div class="tiles" id="compute-tiles"></div></details>
+  <div class="telemetry-grid">
+  <details class="info-fold trend-fold" id="trend-group" data-remember open>
+    <summary data-i18n="ui.trends">Trends</summary>
+    <div class="signal-picker"><label for="trend-signal" data-i18n="ui.trendSignal">Signal</label>
+    <select id="trend-signal"><option value="cpugpu" data-i18n="c.cpugpu">CPU and GPU</option><option value="cores" data-i18n="c.cores">CPU per core</option><option value="temps" data-i18n="c.temps">Temperatures</option><option value="power" data-i18n="c.power">Power</option><option value="speed" data-i18n="c.speed" selected>Robot speed</option><option value="net" data-i18n="c.net">Wi-Fi traffic</option><option value="sides" data-i18n="c.sides">Nearest object by side</option><option value="svolt" data-i18n="c.svolt">Servo voltage per board</option><option value="stemp" data-i18n="c.stemp">Servo temperature per joint</option><option value="all" data-i18n="ui.allSignals">All signals</option></select><span id="trend-unit">m/s</span></div>
+    <div class="signal-plots">
+    <div data-signal="cpugpu" data-unit="%" hidden><div class="plot-heading"><span data-i18n="c.cpugpu">CPU and GPU</span><span>%</span></div><div class="chart-box"><canvas id="ch-cpugpu"></canvas><div class="empty" hidden></div></div></div>
+    <div data-signal="cores" data-unit="%" hidden><div class="plot-heading"><span data-i18n="c.cores">CPU per core</span><span>%</span></div><div class="chart-box"><canvas id="ch-cores"></canvas><div class="empty" hidden></div></div></div>
+    <div data-signal="temps" data-unit="°C" hidden><div class="plot-heading"><span data-i18n="c.temps">Temperatures</span><span>°C</span></div><div class="chart-box"><canvas id="ch-temps"></canvas><div class="empty" hidden></div></div></div>
+    <div data-signal="power" data-unit="W" hidden><div class="plot-heading"><span data-i18n="c.power">Power</span><span>W</span></div><div class="chart-box"><canvas id="ch-power"></canvas><div class="empty" hidden></div></div></div>
+    <div data-signal="speed" data-unit="m/s"><div class="plot-heading"><span data-i18n="c.speed">Robot speed</span><span>m/s</span></div><div class="chart-box"><canvas id="ch-speed"></canvas><div class="empty" hidden></div></div></div>
+    <div data-signal="net" data-unit="KB/s" hidden><div class="plot-heading"><span data-i18n="c.net">Wi-Fi traffic</span><span>KB/s</span></div><div class="chart-box"><canvas id="ch-net"></canvas><div class="empty" hidden></div></div></div>
+    <div data-signal="sides" data-unit="m" hidden><div class="plot-heading"><span data-i18n="c.sides">Nearest object by side</span><span>m</span></div><div class="chart-box"><canvas id="ch-sides"></canvas><div class="empty" hidden></div></div></div>
+    <div data-signal="svolt" data-unit="V" hidden><div class="plot-heading"><span data-i18n="c.svolt">Servo voltage per board</span><span>V</span></div><div class="chart-box"><canvas id="ch-svolt"></canvas><div class="empty" hidden></div></div></div>
+    <div data-signal="stemp" data-unit="°C" hidden><div class="plot-heading"><span data-i18n="c.stemp">Servo temperature per joint</span><span>°C</span></div><div class="chart-box"><canvas id="ch-stemp"></canvas><div class="empty" hidden></div></div></div>
+    </div>
+  </details>
+    <details class="dsec info-fold" id="battery-card" data-remember open><summary><span data-i18n="bat.title">Battery</span></summary>
       <table class="kv dtable" id="battery-detail"></table>
       <p class="small mute" id="battery-note"></p>
       <p class="small"><a class="linkbtn" href="battery.html" data-i18n="bat.manage">Battery Management</a></p>
-    </section>
-    <section class="dsec">
-      <h2><span data-i18n="d.servos">Servo boards</span></h2>
+    </details>
+    <details class="dsec info-fold" id="servo-list" data-remember open><summary><span data-i18n="d.servos">Servo boards</span></summary>
       <table class="kv dtable" id="servos"></table>
-    </section>
-    <section class="dsec">
-      <h2><span data-i18n="d.programs">Programs</span></h2>
+    </details>
+    <details class="dsec info-fold" id="program-list" data-remember><summary><span data-i18n="d.programs">Programs</span></summary>
       <table class="kv dtable" id="programs"></table>
       <h2 style="margin-top:18px"><span data-i18n="sec.voice">Voice</span></h2>
       <p class="big-quote" id="voice">-</p>
-    </section>
-    <section class="dsec">
-      <h2><span data-i18n="sec.log">Activity</span></h2>
+    </details>
+    <details class="dsec info-fold" id="activity-list" data-remember><summary><span data-i18n="sec.log">Activity</span></summary>
       <ul id="log" class="log"></ul>
-    </section>
+    </details>
   </div>
 </div>
 <div class="foot" id="ver"></div>

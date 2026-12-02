@@ -1,0 +1,24 @@
+Copyright (c) 2026 TODO: COPYRIGHT HOLDER (your name or your company's legal name)
+
+All rights reserved.
+
+This software and its source code, documentation and assets are proprietary
+and confidential. No licence is granted to any person obtaining a copy of this
+repository.
+
+You may not use, copy, modify, merge, publish, distribute, sublicense, sell,
+or create derivative works from any part of this repository, in whole or in
+part, without prior written permission from the copyright holder.
+
+Viewing this repository does not grant any right to use it.
+
+Third-party components keep their own licences. See web/vendor/README.md for
+the fonts, icons and libraries bundled under web/vendor/.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.
+
+This project drives physical robot hardware. It is not certified for safety.

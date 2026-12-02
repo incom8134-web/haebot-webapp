@@ -62,6 +62,7 @@ def test_one_pin_session_unlocks_engineer_tools_and_hides_the_default():
         r = client.post("/api/login", json={"pin": "4321"}, headers={"origin": "http://testserver"})
         c = r.headers["set-cookie"].lower()
         assert "httponly" in c and "samesite=lax" in c and "secure" not in c
+        assert "max-age" not in c and "expires=" not in c
         sid = client.cookies.get("kiro_session")
         assert sid
         assert client.get("/api/session").status_code == 200

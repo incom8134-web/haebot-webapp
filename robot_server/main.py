@@ -76,7 +76,6 @@ CSP = (
     "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 )
 SESSION_COOKIE = "kiro_session"
-SESSION_MAX = 30 * 24 * 3600
 _DROP = {b"x-frame-options", b"content-security-policy", b"x-content-type-options",
          b"referrer-policy", b"strict-transport-security"}
 
@@ -400,6 +399,8 @@ def create_app(cfg: Config | None = None, base=None, robot: Robot | None = None)
             return
         name = who(cid)
         if t == "base":  # guard distance: the engineer's choice on the Studio page, not the message's
+            if not on:
+                ctrl.set_base_stopped(True)
             call = lambda: r.base(on, name, r.guard_profile)  # noqa: E731
         elif t == "guard_profile":
             call = lambda: r.set_guard_profile(str(msg.get("profile")), name)  # noqa: E731
@@ -474,6 +475,8 @@ def create_app(cfg: Config | None = None, base=None, robot: Robot | None = None)
             ok, text = False, f"Error: {e}"
         if t == "base" and ok:  # a new base run: the lidar has to show itself again before its loss stops the robot
             state["guard"]["seen"] = None
+            if on and r.jobs.running("base"):
+                ctrl.set_base_stopped(False)
         if starting and ctrl.estop:  # E-STOP was pressed while this was starting: stop it now
             await asyncio.to_thread(r.on_estop, ctrl.estop_by or name)
         await send(cid, {"t": "note", "ok": ok, "msg": text, "about": t, "cmd": msg.get("cmd")})
@@ -520,7 +523,7 @@ def create_app(cfg: Config | None = None, base=None, robot: Robot | None = None)
     def _session_cookie(response: JSONResponse, request: Request, sid: str) -> JSONResponse:
         # Secure only on HTTPS so the HTTP test client can still send the cookie. SameSite=Lax
         # so a top-level download (and the Colab tab's first GET) still carries it.
-        response.set_cookie(SESSION_COOKIE, sid, max_age=SESSION_MAX, httponly=True, samesite="lax",
+        response.set_cookie(SESSION_COOKIE, sid, httponly=True, samesite="lax",
                             secure=request.url.scheme == "https", path="/")
         return response
 

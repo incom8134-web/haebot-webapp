@@ -84,6 +84,7 @@ class Controller:
         self._src = "none"
         self._last_drive = -math.inf
         self._last_tick: float | None = None
+        self.base_stopped = False
         self._need_neutral = True  # dead-man must be let go once before motion
         self._held = False  # the operator holds the dead-man now: only then does the server drive
         self._was_active = False
@@ -291,6 +292,10 @@ class Controller:
         self._need_neutral = True
         self._held = False
 
+    def set_base_stopped(self, stopped: bool) -> None:
+        self.base_stopped = stopped
+        self._halt()
+
     # ---- E-STOP ------------------------------------------------------
     def set_estop(self, cid: str, on: bool) -> tuple[bool, str]:
         c = self.clients.get(cid)
@@ -328,7 +333,7 @@ class Controller:
             self._target = ZERO
             self._src = "none"
             return True
-        if self._need_neutral or self.estop:
+        if self._need_neutral or self.estop or self.base_stopped:
             self._target = ZERO
             return True
         fx, fy, fz = _unit(x), _unit(y), _unit(z)
@@ -362,7 +367,7 @@ class Controller:
         fresh = self.operator is not None and (now - self._last_drive) <= self.cfg.heartbeat_timeout
         # Dead-man let go: a few zeros, then silence. The page keeps sending its heartbeat while nobody
         # drives; publishing those zeros would fight the voice node and the robot's gamepad on the same topic.
-        if not fresh or self.estop or not self._held:
+        if not fresh or self.estop or self.base_stopped or not self._held:
             if self._was_active:
                 self._zero_left = ZERO_TICKS
             self._was_active = False
@@ -387,6 +392,7 @@ class Controller:
         return {
             "you": {"id": cid, "role": "operator" if cid == self.operator else "viewer", "engineer": self.is_engineer(cid)},
             "operator": {"id": self.operator, "name": op.name} if op else None,
+            "base_stopped": self.base_stopped,
             "estop": self.estop,
             "estop_by": self.estop_by,
             "link_ok": self.link_ok,

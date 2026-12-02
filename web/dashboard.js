@@ -32,7 +32,7 @@ function connect() {
   link = Kiro.connect({
     name: "Dashboard",
     onOpen() { st.open = true; send({ t: "logs" }); termLive(); },
-    onClose() { st.open = false; st.server = null; st.rtt = null; render(); termLive(); renderCheck(); },
+    onClose() { st.open = false; st.robot = null; st.scan = null; st.server = null; st.rtt = null; render(); renderLists(); renderCams(); termLive(); renderCheck(); },
     onMessage(m) {
       if (m.t === "state") { st.server = m; onState(); }
       else if (m.t === "robot") { st.robot = m; onRobot(); }
@@ -58,7 +58,6 @@ function record(key, v) {
   h.push({ x: now(), y: v });
   while (h.length && h[0].x < now() - WINDOW_S) h.shift();
 }
-const last = (key) => { const h = hist[key]; return h && h.length ? h[h.length - 1].y : null; };
 
 let lastSpeedSample = 0;
 function onState() {
@@ -66,7 +65,7 @@ function onState() {
   if (Date.now() - lastSpeedSample > 500) {
     lastSpeedSample = Date.now();
     const o = s.odom;
-    record("speed", o ? Math.hypot(o.vx, o.vy) : Math.hypot(s.cmd.vx, s.cmd.vy));
+    record("speed", o ? Math.hypot(o.vx, o.vy) : null);
     const n = nearest();
     record("nearest", n ? n.d : null);
   }
@@ -168,34 +167,39 @@ const TILES = [
 ];
 
 function buildTiles() {
-  $("tiles").innerHTML = TILES.map((tl) => `<div class="tile">
-    <span class="k">${esc(t(tl.label))}</span>
-    <div class="num"><b id="v-${tl.key}">-</b><i>${tl.unit}</i></div>
-    <span class="sub" id="s-${tl.key}"></span></div>`).join("");
+  const motionKeys = new Set(["speed", "dist", "nearest", "rtt"]);
+  for (const [id, primary] of [["tiles", true], ["compute-tiles", false]]) {
+    const items = TILES.filter((tile) => motionKeys.has(tile.key) === primary);
+    $(id).innerHTML = items.map((tile) => `<div class="tile">
+      <span class="k">${esc(t(tile.label))}</span>
+      <div class="num"><b id="v-${tile.key}">—</b><i>${tile.unit}</i></div>
+      <span class="sub" id="s-${tile.key}"></span></div>`).join("");
+  }
 }
 
 function renderTiles() {
   const s = st.server, r = st.robot, j = (r && r.health && r.health.jetson) || {};
   const n = nearest();
   const vals = {
-    speed: last("speed"), dist: s ? s.odo_m : null, nearest: n ? n.d : null, p_in: last("p_in"), cpu: last("cpu"),
-    gpu: last("gpu"), t_cpu: last("t_cpu"), mem: last("mem"),
-    net: j.net ? j.net.rx + j.net.tx : null, rtt: st.rtt,
+    speed: Number.isFinite(s?.odom?.vx) && Number.isFinite(s.odom.vy) ? Math.hypot(s.odom.vx, s.odom.vy) : null,
+    dist: s?.odo_m, nearest: n?.d, rtt: st.rtt,
+    p_in: j.power?.VDD_IN, cpu: j.cpu, gpu: j.gpu, t_cpu: j.temps?.cpu, mem: j.mem,
+    net: Number.isFinite(j.net?.rx) && Number.isFinite(j.net?.tx) ? j.net.rx + j.net.tx : null,
   };
   const subs = {
     dist: t("d.since"), nearest: n ? t(direction(n.a)) : t("d.nolidar"),
-    p_in: j.power ? `CPU+GPU ${j.power.VDD_CPU_GPU_CV} W · SoC ${j.power.VDD_SOC} W` : "",
+    p_in: Number.isFinite(j.power?.VDD_CPU_GPU_CV) && Number.isFinite(j.power?.VDD_SOC) ? `CPU+GPU ${j.power.VDD_CPU_GPU_CV} W · SoC ${j.power.VDD_SOC} W` : "",
     cpu: j.cores ? `${j.cores} ${t("d.cores")}` : "", gpu: t("d.orin"),
     t_cpu: j.temps && j.temps.gpu != null ? `GPU ${j.temps.gpu}°C` : "",
     mem: j.mem_mb ? `${(j.mem_mb[0] / 1024).toFixed(1)} / ${(j.mem_mb[1] / 1024).toFixed(1)} GB` : "",
-    net: j.net ? `↓ ${j.net.rx} · ↑ ${j.net.tx}` : "", speed: t("d.last5"), rtt: t("d.thisdevice"),
+    net: vals.net != null ? `↓ ${j.net.rx} · ↑ ${j.net.tx}` : "", speed: t("ui.odom"), rtt: t("d.thisdevice"),
   };
   for (const tl of TILES) {
-    const v = vals[tl.key];
+    const v = s ? vals[tl.key] : null;
     const el = $("v-" + tl.key);
     if (!el) continue;
-    el.textContent = v == null ? "-" : tl.fmt(v);
-    $("s-" + tl.key).textContent = subs[tl.key] || "";
+    el.textContent = Number.isFinite(v) ? tl.fmt(v) : "—";
+    $("s-" + tl.key).textContent = s ? subs[tl.key] || "" : "";
   }
 }
 
@@ -321,8 +325,7 @@ function render() {
   applyStrings();
   for (const b of document.querySelectorAll(".lang button")) b.classList.toggle("on", b.dataset.lang === LANG);
   $("backend").textContent = s ? t(s.backend === "ros" ? "be.ros" : "be.mock") : "...";
-  $("link").textContent = !st.open ? t("link.offline") : st.rtt == null ? t("link.connecting") : `${Math.round(st.rtt)} ms`;
-  $("link").className = st.rtt != null && st.rtt < 150 ? "accent" : "";
+  Kiro.renderLink(st.open, st.rtt);
   $("opstat").textContent = !s || !s.operator ? t("op.none") : s.operator.name;
   $("uptime").textContent = s ? fmtUp(s.up_s) : "-";
   $("devices").textContent = s ? s.clients : "-";
@@ -348,7 +351,11 @@ function render() {
 
 function renderLists() {
   const r = st.robot;
-  if (!r) return;
+  if (!r) {
+    for (const id of ["servos", "programs"]) $(id).innerHTML = '<tr><td class="mute">' + esc(t("link.offline")) + '</td></tr>';
+    $("voice").textContent = "—";
+    return;
+  }
   const names = { right_follower: ["arm.right", "arm.follower"], left_follower: ["arm.left", "arm.follower"],
     right_leader: ["arm.right", "arm.leader"], left_leader: ["arm.left", "arm.leader"], base: ["sec.base", null] };
   const b = (r.health && r.health.boards) || {};
@@ -394,7 +401,7 @@ function renderCams() {
   const cams = (st.robot && st.robot.cams) || [];
   const boxes = document.querySelectorAll(".quad .qbox[data-cam]");
   if (!liveOpen()) {   // closed: stop every stream, so the cameras use no Wi-Fi
-    for (const box of boxes) if (box.dataset.on) { box.querySelector("img").removeAttribute("src"); delete box.dataset.on; }
+    for (const box of boxes) Kiro.cameraFrame(box, box.dataset.cam, "b.cams.off");
     $("live-hint").textContent = t("d.livehint", { n: cams.filter((c) => c.present).length });
     return;
   }
@@ -406,21 +413,9 @@ function renderCams() {
   pb.setAttribute("aria-pressed", String(camsOff));
   for (const box of boxes) {
     const key = box.dataset.cam, c = cams.find((x) => x.key === key);
-    const im = box.querySelector("img"), em = box.querySelector(".empty"), msg = box.querySelector(".msg");
-    if (im) im.alt = t("cam." + key);
-    box.querySelector(".qhead").title = c && c.auto ? `${t("cam.auto")} ${c.auto}` : "";
-    const why = camsOff ? t("b.cams.off") : !c || !c.present ? t("cam.notconnected") : c.paused_by ? t("cam.inuse") : c.error ? t("cam.busy") : "";
-    if (why) {
-      if (box.dataset.on) { im.removeAttribute("src"); delete box.dataset.on; }
-      im.hidden = true; em.hidden = false; msg.textContent = why;
-      continue;
-    }
-    if (!box.dataset.on) {
-      box.dataset.on = "1";
-      im.onerror = () => { delete box.dataset.on; im.hidden = true; em.hidden = false; setTimeout(renderCams, 2000); };
-      im.src = `/camera/${encodeURIComponent(key)}.mjpg?t=${Date.now()}`;
-    }
-    im.hidden = false; em.hidden = true;
+    box.querySelector(".qhead").title = c?.auto ? `${t("cam.auto")} ${c.auto}` : "";
+    const reason = !st.open ? "link.offline" : camsOff ? "b.cams.off" : !c?.present ? "cam.notconnected" : c.paused_by ? "cam.inuse" : key === "top" && (c.simulated ?? st.robot?.mock) ? "ui.simView" : "";
+    Kiro.cameraFrame(box, key, reason, c?.error, c);
   }
 }
 
@@ -611,5 +606,32 @@ buildCharts();
 render();
 termLive();
 renderCheck();
-connect();
-Kiro.bindLogin({ onLogin() { document.querySelectorAll(".quad .qbox[data-cam]").forEach((b) => delete b.dataset.on); if (link) link.reconnect(); } });
+Kiro.bindLogin({ onReady: connect });
+
+function selectSignal() {
+  const key = $("trend-signal").value;
+  const all = key === "all";
+  $("trend-group").classList.toggle("compare-signals", all);
+  $("trend-unit").hidden = all;
+  for (const plot of document.querySelectorAll("#trend-group [data-signal]")) {
+    plot.hidden = !all && plot.dataset.signal !== key;
+    if (!plot.hidden) $("trend-unit").textContent = plot.dataset.unit;
+  }
+  if ($("trend-group").open) requestAnimationFrame(() => {
+    for (const [name, chart] of Object.entries(charts)) if (all || key === name) chart?.resize();
+  });
+}
+$("trend-signal").addEventListener("change", selectSignal);
+$("trend-group").addEventListener("toggle", selectSignal);
+function openLinkedSection() {
+  const target = document.getElementById(location.hash.slice(1));
+  if (target?.matches("details")) target.open = true;
+}
+for (const link of document.querySelectorAll(".page-title a[href^='#']")) {
+  link.addEventListener("click", () => {
+    const target = document.getElementById(link.hash.slice(1));
+    if (target?.matches("details")) target.open = true;
+  });
+}
+window.addEventListener("hashchange", openLinkedSection);
+openLinkedSection();
