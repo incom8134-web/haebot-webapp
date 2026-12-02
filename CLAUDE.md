@@ -1,6 +1,6 @@
-# KIRO Command Center
+# HAEBOT Web App
 
-Web command center for the KIRO robot: an SO-101 dual-arm mobile robot on a mecanum base with a Jetson Orin Nano. One operator controls the whole robot from a browser over the Jetson's own Wi-Fi hotspot. Offline, no router, nothing installed on the laptop, zero cost.
+Web command center for the HAEBOT robot: an SO-101 dual-arm mobile robot on a mecanum base with a Jetson Orin Nano. One operator controls the whole robot from a browser over the Jetson's own Wi-Fi hotspot. Offline, no router, nothing installed on the laptop, zero cost.
 
 **Read `docs/HANDOVER.md` before doing anything.** It holds the decisions, the current state and the next jobs.
 

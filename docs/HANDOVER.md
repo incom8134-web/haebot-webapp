@@ -106,7 +106,7 @@ Do these in order. Ask the user before each step that changes something.
 | 1 | Find the old code | Probably `~/so101`. Read its `CLAUDE.md` first |
 | 2 | Check it | `git status`, `git remote -v`, size, and search for keys and passwords |
 | 3 | Ask the user to make the GitHub repo private | Repo Settings, General, Danger Zone, Change visibility |
-| 4 | Back the old code up to GitHub | For example as branch `jetson-legacy` of `kiro-webapp`, or a separate private repo. Set up git login on the Jetson together with the user. No models, datasets, videos or venvs |
+| 4 | Back the old code up to GitHub | For example as branch `jetson-legacy` of `haebot-webapp`, or a separate private repo. Set up git login on the Jetson together with the user. No models, datasets, videos or venvs |
 | 5 | Bring up version 0.1 on the robot | Follow `deploy/README.md`: mock test over the hotspot, then `twist_mux`, then robot mode with wheels on blocks, then the floor test. Fix what breaks and push the fixes |
 | 6 | Map old functions to web modules | For each tab in section 5, find the function or script to reuse |
 
@@ -130,7 +130,7 @@ Layout: the camera is the main view. The map is a small inset. The sticks sit ov
 
 ```
 +-----------------------------------------------+------------------+
-| KIRO   ROBOT   Link 12 ms   You are driving   |     [ E-STOP ]   |
+| HAEBOT ROBOT   Link 12 ms   You are driving   |     [ E-STOP ]   |
 +-----------------------------------------------+------------------+
 |                                               | Mode             |
 |              CAMERA (live)                    | Arms             |
