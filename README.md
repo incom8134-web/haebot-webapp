@@ -1,6 +1,6 @@
-# KIRO Command Center
+# HAEBOT Web App
 
-One web page that controls the whole KIRO robot (SO-101 dual-arm mobile robot on a mecanum base, Jetson Orin Nano).
+One web page that controls the whole HAEBOT robot (SO-101 dual-arm mobile robot on a mecanum base, Jetson Orin Nano).
 
 The Jetson on the robot runs everything and creates its own Wi-Fi network. One operator opens the page on a laptop or phone and drives. **No internet, no router, nothing to install on the laptop.**
 
@@ -41,11 +41,11 @@ Full plan with milestones M0 to M5: [project plan](docs/KIRO_Command_Center_Proj
 You need Python 3.10 or newer.
 
 ```bash
-git clone https://github.com/incom8134-web/kiro-webapp.git
+git clone https://github.com/incom8134-web/haebot-webapp.git
 ```
 
 ```bash
-cd kiro-webapp && ./run.sh
+cd haebot-webapp && ./run.sh
 ```
 
 Open **https://localhost:8080**. The certificate is self-signed, so the browser warns once: continue past that warning. Sign in with PIN **0000** (it is remembered in this browser), press **Take control**, and drive the pretend robot. The page is HTTPS only. There is no cleartext fallback.
