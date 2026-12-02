@@ -12,8 +12,10 @@ needs the camera (skill, recording) makes the preview let go first.
 """
 from __future__ import annotations
 
+import importlib.util
 import logging
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -58,15 +60,29 @@ def assign_wrists(cams: list[dict], webcams: list[tuple[str, str]]) -> list[dict
     return cams
 
 
+def _load_cams_config(so101_dir: Path):
+    """`cams_config.py` of exactly this folder. A plain `import cams_config` took whichever folder came first on
+    sys.path: the runner modules put the real ~/so101 there, so the tests' pretend folder (and any other
+    so101_dir) silently read the real robot's cameras (2 Dec 2026)."""
+    name = "so101_cams_config__" + re.sub(r"\W", "_", str(Path(so101_dir).resolve()))
+    mod = sys.modules.get(name)
+    if mod is None:
+        spec = importlib.util.spec_from_file_location(name, Path(so101_dir) / "cams_config.py")
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[name] = mod
+        spec.loader.exec_module(mod)
+    return mod
+
+
 def find_cameras(so101_dir: Path) -> list[dict]:
     """[{key, label, device, present, reason, auto}] from the old camera config, plus webcams found on
     other ports for empty hand-camera slots. [] if the config cannot be read."""
     if not (so101_dir / "cams_config.py").exists():
         return []
     if str(so101_dir) not in sys.path:
-        sys.path.insert(0, str(so101_dir))
+        sys.path.insert(0, str(so101_dir))   # cams_config imports so101_mode_panel from its own folder
     try:
-        import cams_config  # from the old code
+        cams_config = _load_cams_config(so101_dir)
         cams = [{k: c.get(k) for k in ("key", "label", "device", "present", "reason", "width", "height", "fps", "fourcc")}
                 for c in cams_config.load(enabled_only=True)]
         return assign_wrists(cams, cams_config._webcam_bypaths())

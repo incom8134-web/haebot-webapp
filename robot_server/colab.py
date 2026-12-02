@@ -285,8 +285,8 @@ class ColabLink:
             except ValueError:
                 err = None
             if e.code in (401, 403):
-                raise Refused("COLAB_KEY", str(err or e.reason)[:120])
-            raise ValueError(f"HTTP {e.code}: {err or e.reason}")
+                raise Refused("COLAB_KEY", str(err or e.reason)[:120]) from e
+            raise ValueError(f"HTTP {e.code}: {err or e.reason}") from e
         if len(body) > limit:
             raise ValueError("answer too big")
         v = json.loads(body)

@@ -167,3 +167,20 @@ def test_camera_info_has_the_real_frame_rate():
         assert cam.info()["fps_real"] is None and not cam.info()["live"]
     finally:
         cam.pause("end")
+
+
+def test_find_cameras_reads_the_given_folder_even_if_another_cams_config_is_first_on_sys_path(tmp_path, monkeypatch):
+    """The runner modules put the real ~/so101 first on sys.path; a plain `import cams_config` then read the real
+    robot's cameras for the pretend folder (tests failed without hardware, 2 Dec 2026)."""
+    import sys
+    other = tmp_path / "other_so101"
+    other.mkdir()
+    (other / "cams_config.py").write_text(
+        "def load(enabled_only=True, exclude=()):\n    return [{'key': 'top', 'label': 'OTHER', 'device': None, 'present': False}]\n"
+        "def _webcam_bypaths():\n    return []\n")
+    monkeypatch.syspath_prepend(str(other))
+    monkeypatch.delitem(sys.modules, "cams_config", raising=False)
+    fake = Path(__file__).parent / "fake_so101"
+    cams = cam_mod.find_cameras(fake)
+    assert [c["label"] for c in cams] and all(c["label"] != "OTHER" for c in cams)
+    assert cam_mod.find_cameras(other)[0]["label"] == "OTHER"
