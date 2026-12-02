@@ -1,5 +1,7 @@
 # HAEBOT Web App
 
+**English** · [한국어](README.ko.md)
+
 One web page that controls the whole HAEBOT robot (SO-101 dual-arm mobile robot on a mecanum base, Jetson Orin Nano).
 
 The Jetson on the robot runs everything and creates its own Wi-Fi network. One operator opens the page on a laptop or phone and drives. **No internet, no router, nothing to install on the laptop.**
