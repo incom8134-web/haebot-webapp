@@ -33,9 +33,13 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 # Messages that only the operator may send. Each maps to a Robot method run in a thread
 # (starting or stopping a program can take seconds).
 OPERATOR_ACTIONS = {"obstacle_stop", "base", "teleop", "arm", "skill", "voice", "system", "say", "servo", "wizard", "wizard_decide", "stops_clear",
-                    "leader", "wave", "follow", "demo", "studio", "guard_profile", "lidar_setup"}
-# Also need the engineer PIN: the Studio page (recording, servo tester, check wizard, guard distance, lidar setup)
-ENGINEER_ACTIONS = {"servo", "wizard", "wizard_decide", "studio", "guard_profile", "lidar_setup"}
+                    "leader", "wave", "follow", "demo", "studio", "guard_profile", "lidar_setup", "setup"}
+# Also need the engineer PIN: Data & Training (recording, training), Robot setup (boards, motor IDs, wheels,
+# cameras, lidar, calibration), servo tester, check wizard, guard distance
+ENGINEER_ACTIONS = {"servo", "wizard", "wizard_decide", "studio", "guard_profile", "lidar_setup", "setup"}
+SETUP_MOVES = ("spin", "jog", "calibrate")          # Robot setup commands that move a wheel or an arm
+SETUP_WRITES = ("setid", "fix_wheels", "forget")    # ... that change motor IDs or remove registrations
+CONFIRMS = ("system:shutdown", "system:reboot", "arm:release", "servo:setid", "servo:torque_off", "setup:move", "setup:write")
 
 
 UPLOAD_WAIT_S = 5.0     # how often a quiet upload is looked at
@@ -197,6 +201,10 @@ def confirm_action(msg: dict) -> str | None:
         return "servo:setid"
     if kind == "servo" and msg.get("cmd") == "torque" and not msg.get("value"):
         return "servo:torque_off"
+    if kind == "setup" and msg.get("cmd") in SETUP_MOVES:
+        return "setup:move"
+    if kind == "setup" and msg.get("cmd") in SETUP_WRITES:
+        return "setup:write"
     return None
 
 
@@ -390,6 +398,8 @@ def create_app(cfg: Config | None = None, base=None, robot: Robot | None = None)
             starting = msg.get("cmd") in ("move", "setid", "torque")
         elif t == "wizard_decide":
             starting = False
+        elif t == "setup":  # scanning, listening and naming never move anything
+            starting = msg.get("cmd") in SETUP_MOVES + SETUP_WRITES
         if ctrl.estop and starting and t != "system":
             await send(cid, {"t": "note", "ok": False, "msg": "E-STOP is on.", "about": t})
             return
@@ -436,6 +446,8 @@ def create_app(cfg: Config | None = None, base=None, robot: Robot | None = None)
                 call = lambda: (True, "")  # noqa: E731
             else:
                 return
+        elif t == "setup":
+            call = lambda: r.setup.command(str(msg.get("cmd")), msg, name)  # noqa: E731
         elif t == "say":
             call = lambda: r.say(str(msg.get("text", "")), name)  # noqa: E731
         elif t == "stops_clear":
@@ -671,6 +683,15 @@ def create_app(cfg: Config | None = None, base=None, robot: Robot | None = None)
             raise HTTPException(404, "no notebook")
         return FileResponse(nb, filename=nb.name, media_type="application/x-ipynb+json")
 
+    @app.get("/api/setup/snap/{video}.jpg")
+    async def setup_snap(video: str, request: Request):
+        """Robot setup: one picture from a camera, so the engineer can tell the wrist cameras apart."""
+        studio_who(request)
+        data = await asyncio.to_thread(state["robot"].setup.snap, video)
+        if data is None:
+            raise HTTPException(404, "no picture")
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
     @app.post("/api/studio/models")
     async def studio_upload(request: Request, name: str = ""):
         """A trained model zip from the browser (the request body). Written to a temporary file while it
@@ -778,7 +799,7 @@ def create_app(cfg: Config | None = None, base=None, robot: Robot | None = None)
                             await send(cid, {"t": "wizard_steps", "steps": steps})
                 elif t == "confirm":
                     action = str(msg.get("action") or "")
-                    if action not in ("system:shutdown", "system:reboot", "arm:release", "servo:setid", "servo:torque_off"):
+                    if action not in CONFIRMS:
                         await send(cid, {"t": "confirm", "ok": False, "action": action, "msg": "Unknown action."})
                     else:
                         ok, text = ctrl.begin_confirm(cid, action)
