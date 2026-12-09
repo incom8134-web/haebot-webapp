@@ -82,8 +82,9 @@ def test_arms_page_is_one_run_button_and_a_compact_manual_section():
 
 
 def test_header_battery_sits_beside_the_brand_before_the_nav():
-    for name in ("index.html", "dashboard.html", "studio.html"):
+    for name in ("index.html", "dashboard.html", "studio.html", "setup.html"):
         text = (ROOT / "web" / name).read_text()
+        assert 'href="setup.html"' in text and 'href="studio.html"' in text
         assert text.index('class="brand"') < text.index('id="battery"') < text.index('class="cells"')
         assert text.index('id="battery"') < text.index('<nav ')
         cells = text.split('<div class="cells">', 1)[1].split('<nav ', 1)[0]

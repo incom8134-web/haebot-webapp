@@ -39,6 +39,7 @@ from .leadermath import JOINTS, leader_to_target
 from .jobs import Jobs, JobSpec
 from .lidar_setup import LidarSetup, Result, bin_start, env_get, env_update, mask_str, parse_mask
 from .recorder import Recorder
+from .setup import CALIB_JOB, MOVE_JOB, RobotSetup
 from .stopmeter import StopMeter, csv_lines
 from .training import Training
 from .colab import ColabLink
@@ -205,6 +206,7 @@ class Robot:
         self.rec = Recorder(self)
         self.train = Training(self)
         self.colab = ColabLink(self)
+        self.setup = RobotSetup(self)
         self.battery_mon = BatteryMonitor(self.mock)
         threading.Thread(target=self._health_loop, name="health", daemon=True).start()
 
@@ -1224,7 +1226,7 @@ class Robot:
             self._fold_cancel.set()
             if self.ros is not None and hasattr(self.ros, "publish_str") and self.jobs.running("voice"):
                 self.ros.publish_str("/voice/say", "stop" if self.voice_lang == "en" else "멈춰")
-            names = list(ARM_JOBS) + list(TELEOP_JOBS)
+            names = list(ARM_JOBS) + list(TELEOP_JOBS) + [MOVE_JOB, CALIB_JOB]  # the setup page's arm test, wheel test, calibration
             sides = set()
             for name in names:
                 j = self.jobs.get(name)
@@ -1237,7 +1239,7 @@ class Robot:
             t.start()                       # wheels stop while the arms are being held
             held = self._hold_arms(sorted(sides)) if sides and not self.mock else ""
             t.join()
-            wheels = self._check_wheels()
+            wheels = " ".join(x for x in (self._check_wheels(), self.setup.on_estop()) if x)
             fold = ""
             if refold:
                 fold = "arm fold cancelled: arms stay still"
@@ -1509,7 +1511,7 @@ class Robot:
                   "paths": {"so101": str(self.so101), "venv": str(self.venv), "datasets": str(self.rec.root),
                             "backups": str(self.rec.backups), "calibration": str(HF_CALIB),
                             "policies": str(self.train.root), "packages": str(self.train.pkg_dir)}},
-            train=self.train.snapshot(), colab=self.colab.snapshot())
+            train=self.train.snapshot(), colab=self.colab.snapshot(), setup=self.setup.snapshot())
         return out
 
     def set_guard_profile(self, profile: str, who: str) -> tuple[bool, str]:

@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#12071f">
+<title>HAEBOT · Robot setup</title>
+<link rel="icon" href="haebot-mark.svg" type="image/svg+xml">
+<script src="theme.js"></script>
+<link rel="stylesheet" href="vendor/remixicon/remixicon.min.css">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="instruments.css">
+</head>
+<body class="studio setup">
+<header class="bar">
+  <div class="brand"><svg class="brand-wordmark" viewBox="34 156 1981 379" role="img" aria-label="HAEBOT"><use href="haebot-wordmark.svg#lockup"></use></svg></div>
+  <a class="cell bat" id="battery" href="battery.html" data-i18n-aria="bat.k" data-i18n-title="bat.manage" aria-label="Battery" title="Battery Management"><span class="k" data-i18n="bat.k">Battery</span><b><i id="bat-icon" class="ri-battery-line" aria-hidden="true"></i><span id="bat-pct">—</span></b></a>
+  <div class="cells">
+    <div class="cell"><span class="k" data-i18n="top.robot">Robot</span><b id="backend">...</b></div>
+    <div class="cell connection"><span class="k" data-i18n="top.link">Link</span><b id="link">...</b></div>
+    <div class="cell"><span class="k" data-i18n="top.operator">Operator</span><b id="opstat">...</b></div>
+  </div>
+  <nav class="route-rail" data-i18n-aria="ui.navigation" aria-label="Navigation">
+    <a href="./"><i aria-hidden="true" class="drive-mark"></i><span data-i18n="dash.control">Control</span></a>
+    <a href="dashboard.html"><i aria-hidden="true" class="ri-dashboard-3-line"></i><span data-i18n="dash.open">Dashboard</span></a>
+    <a href="studio.html"><i aria-hidden="true" class="ri-database-2-line"></i><span data-i18n="studio.name">Data &amp; Training</span></a>
+    <a href="setup.html" aria-current="page"><i aria-hidden="true" class="ri-tools-line"></i><span data-i18n="su.name">Robot setup</span></a>
+    <a href="battery.html"><i aria-hidden="true" class="ri-battery-line"></i><span data-i18n="bat.k">Battery</span></a>
+  </nav>
+  <button id="theme-btn" class="iconbtn" type="button" data-i18n-title="theme" data-i18n-aria="aria.theme" aria-label="Switch theme"><i class="ri-sun-line"></i></button>
+  <div class="lang"><button type="button" data-lang="en" data-i18n-aria="lang.en" aria-label="English">EN</button><button type="button" data-lang="ko" data-i18n-aria="lang.ko" aria-label="Korean">한</button></div>
+  <div class="estop-group">
+    <button id="estop" class="estop" type="button" data-i18n-aria="aria.estop" aria-label="Emergency stop"><i class="ri-alarm-warning-fill"></i><span id="estop-label" data-i18n="estop">E-STOP</span></button>
+    <button id="estop-release" class="btn hold danger" type="button" hidden data-i18n-aria="aria.release" aria-label="Hold to release the emergency stop"><span class="fill"></span><span data-i18n="estop.releasehold">Hold to release</span></button>
+  </div>
+</header>
+
+<div id="login" class="login">
+  <form id="login-form" class="login-card" autocomplete="off">
+    <label class="login-user">Username<input name="username" autocomplete="username" value="kiro"></label>
+    <div class="id-plate" aria-hidden="true"></div>
+    <h2 data-i18n="login.title">Sign in</h2>
+    <p class="small mute" data-i18n="login.hint">Enter the robot PIN to open the console.</p>
+    <label class="field"><span data-i18n="login.label">PIN</span>
+      <input id="login-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="32" required data-i18n-aria="aria.pin" aria-label="PIN"></label>
+    <button class="btn primary big" type="submit"><span data-i18n="login.go">Sign in</span></button>
+    <p id="login-err" class="note err" role="alert" hidden></p>
+  </form>
+</div>
+
+<div id="banner" class="banner" hidden></div>
+
+<main class="swrap">
+  <!-- LOCKED: nothing of the setup is sent to this page until this page has control (same PIN) -->
+  <section id="lock" class="lockcard" hidden>
+    <span class="lockicon" aria-hidden="true"><i class="ri-tools-line"></i></span>
+    <h1 data-i18n="su.locked">Robot setup is locked</h1>
+    <p class="mute" data-i18n="su.lockwhat">Take control to set up the robot.</p>
+    <form id="unlock" autocomplete="off">
+      <p id="lock-other" class="small note err" hidden></p>
+      <button id="unlock-btn" class="btn primary big wide" type="submit"><i class="ri-lock-unlock-line"></i><span data-i18n="su.unlock">Open Robot setup</span></button>
+    </form>
+    <p id="lock-hint" class="small mute"></p>
+  </section>
+
+  <div id="setup" hidden>
+    <div class="shead">
+      <div class="grow"><h1 data-i18n="su.name">Robot setup</h1>
+        <p class="mute small" data-i18n="su.sub">Find, name and test every part. Nothing moves until you confirm.</p></div>
+      <button id="su-scan" class="btn" type="button"><i class="ri-refresh-line"></i><span data-i18n="su.scan">Scan</span></button>
+      <button id="lock-btn" class="btn" type="button"><i class="ri-lock-line"></i><span data-i18n="eng.lock">Lock</span></button>
+    </div>
+
+    <nav class="su-nav" id="su-nav" data-i18n-aria="su.name" aria-label="Robot setup">
+      <a href="#su-boards" data-k="boards"><i></i><span data-i18n="su.boards">Boards</span></a>
+      <a href="#su-arms" data-k="arms"><i></i><span data-i18n="su.arms">Arms</span></a>
+      <a href="#su-wheels" data-k="wheels"><i></i><span data-i18n="su.wheels">Wheels</span></a>
+      <a href="#su-cams" data-k="cams"><i></i><span data-i18n="su.cams">Cameras</span></a>
+      <a href="#lidar" data-k="lidar"><i></i><span data-i18n="su.lidar">Lidar</span></a>
+      <a href="#su-calib" data-k="calib"><i></i><span data-i18n="su.calib">Calibration</span></a>
+    </nav>
+
+    <div id="su-busy" class="su-busy" role="status" hidden><span class="su-pulse" aria-hidden="true"></span><span id="su-busy-t"></span><span class="grow"></span><b id="su-busy-s"></b></div>
+
+    <!-- BOARDS: every USB servo board, what it drives, motor IDs, problems -->
+    <section class="card su" id="su-boards">
+      <div class="row head"><h3><i class="ri-usb-line"></i><span data-i18n="su.boards">Boards</span></h3><span class="grow"></span><span id="su-boards-st" class="chk-sum"></span></div>
+      <div id="su-board-list" class="su-grid"></div>
+    </section>
+
+    <!-- ARMS: move an arm by hand, the board that saw it gets the arm's name -->
+    <section class="card su" id="su-arms">
+      <div class="row head"><h3><i class="ri-robot-2-line"></i><span data-i18n="su.arms">Arms</span></h3><span class="grow"></span><span id="su-arms-st" class="chk-sum"></span></div>
+      <p class="small mute" data-i18n="su.arms.how">Press Find, then move that arm a little by hand.</p>
+      <div id="su-arm-list" class="su-rows"></div>
+    </section>
+
+    <!-- WHEELS: seen from above, front up -->
+    <section class="card su" id="su-wheels">
+      <div class="row head"><h3><i class="ri-steering-2-line"></i><span data-i18n="su.wheels">Wheels</span></h3><span class="grow"></span><span id="su-wheels-st" class="chk-sum"></span></div>
+      <p id="su-wheels-how" class="small mute"></p>
+      <div class="su-wheelmap" id="su-wheelmap"></div>
+      <div class="stepfoot" id="su-wheel-foot"></div>
+    </section>
+
+    <!-- CAMERAS: the top camera is found by itself; tell the two wrist cameras apart by their picture -->
+    <section class="card su" id="su-cams">
+      <div class="row head"><h3><i class="ri-camera-3-line"></i><span data-i18n="su.cams">Cameras</span></h3><span class="grow"></span><span id="su-cams-st" class="chk-sum"></span></div>
+      <div id="su-cam-list" class="su-grid cams"></div>
+    </section>
+
+    <!-- LIDAR: name the lidar, then two snapshots set the front and the robot's shape (robot_server/lidar_setup.py) -->
+    <section class="card su" id="lidar">
+      <div class="row head"><h3><i class="ri-radar-line"></i><span data-i18n="ls.title">Lidar setup</span></h3><span class="grow"></span><span id="ls-st" class="chk-sum"></span></div>
+      <div id="su-lidar-dev" class="su-row"></div>
+      <p class="small mute" data-i18n="ls.what">Two snapshots set the front and the robot's shape, then obstacle stop turns on. Nothing moves.</p>
+      <div class="lsgrid">
+        <table class="kv" id="ls-now"></table>
+        <svg id="ls-map" class="lsmap" viewBox="-60 -60 120 120" role="img" data-i18n-aria="aria.lidar" aria-label="Lidar view"></svg>
+      </div>
+      <ol class="tsteps" id="ls-steps">
+        <li data-s="clear"><b class="num">1</b><div class="tbody">
+          <h3 data-i18n="ls.s1">Clear the space around the robot</h3>
+          <p data-i18n="ls.s1.t">Clear 1 m around the robot, including yourself. Leave the arms where they usually sit.</p>
+          <div class="stepfoot"><button id="ls-clear" class="btn" type="button"><i class="ri-checkbox-circle-line"></i><span data-i18n="ls.clear">The space is clear</span></button></div>
+        </div></li>
+        <li data-s="box"><b class="num">2</b><div class="tbody">
+          <h3 data-i18n="ls.s2">Put a box in front</h3>
+          <p data-i18n="ls.s2.t">Stand a box 30–60 cm in front, at least 10 cm wide, at lidar height, then step back.</p>
+          <div class="stepfoot"><button id="ls-box" class="btn" type="button"><i class="ri-checkbox-circle-line"></i><span data-i18n="ls.box">The box is in place</span></button></div>
+        </div></li>
+        <li data-s="result"><b class="num">3</b><div class="tbody">
+          <h3 data-i18n="ls.s3">Check and save</h3>
+          <p id="ls-res"></p>
+          <div id="ls-warn"></div>
+          <div class="stepfoot"><button id="ls-apply" class="btn primary" type="button"><i class="ri-save-3-line"></i><span data-i18n="ls.apply">Save and switch the obstacle stop on</span></button></div>
+        </div></li>
+      </ol>
+      <p id="ls-err" class="small note err" hidden></p>
+      <div class="stepfoot"><button id="ls-start" class="btn" type="button"><i class="ri-play-line"></i><span id="ls-start-t">Start lidar setup</span></button>
+        <button id="ls-cancel" class="btn" type="button" hidden><span data-i18n="ls.cancel">Cancel</span></button>
+        <span class="grow"></span><span id="ls-busy" class="small mute" hidden data-i18n="ls.busy">Measuring...</span></div>
+    </section>
+
+    <!-- CALIBRATION: LeRobot's own calibration, its two Enter presses come from here -->
+    <section class="card su" id="su-calib">
+      <div class="row head"><h3><i class="ri-ruler-2-line"></i><span data-i18n="su.calib">Calibration</span></h3><span class="grow"></span><span id="su-calib-st" class="chk-sum"></span></div>
+      <div id="su-calib-list" class="su-rows"></div>
+      <div id="su-calrun" class="su-calrun" hidden>
+        <ol class="su-calsteps">
+          <li data-c="1"><b>1</b><span data-i18n="su.cal.s1">Put every joint in the middle of its range</span></li>
+          <li data-c="2"><b>2</b><span data-i18n="su.cal.s2">Move every joint slowly from end to end</span></li>
+        </ol>
+        <pre id="su-cal-out" class="su-out"></pre>
+        <div class="stepfoot">
+          <button id="su-cal-next" class="btn primary" type="button"><i class="ri-arrow-right-line"></i><span id="su-cal-next-t">Next</span></button>
+          <button id="su-cal-stop" class="btn" type="button"><span data-i18n="su.cal.stop">Stop</span></button>
+        </div>
+      </div>
+    </section>
+
+    <div class="su-tail">
+      <button id="su-forget" class="btn" type="button"><i class="ri-eraser-line"></i><span data-i18n="su.forget">Forget devices that are not plugged in</span></button>
+    </div>
+  </div>
+  <p id="toast" class="toast" role="status" hidden></p>
+</main>
+<div class="foot" id="ver"></div>
+<script src="i18n.js"></script>
+<script src="shared.js"></script>
+<script src="setup.js"></script>
+</body>
+</html>
