@@ -34,7 +34,7 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 # (starting or stopping a program can take seconds).
 OPERATOR_ACTIONS = {"obstacle_stop", "base", "teleop", "arm", "skill", "voice", "system", "say", "servo", "wizard", "wizard_decide", "stops_clear",
                     "leader", "wave", "follow", "demo", "studio", "guard_profile", "lidar_setup", "setup"}
-# Also need the engineer PIN: Data & Training (recording, training), Robot setup (boards, motor IDs, wheels,
+# Also need the engineer PIN: Training (recording, training), Robot setup (boards, motor IDs, wheels,
 # cameras, lidar, calibration), servo tester, check wizard, guard distance
 ENGINEER_ACTIONS = {"servo", "wizard", "wizard_decide", "studio", "guard_profile", "lidar_setup", "setup"}
 SETUP_MOVES = ("spin", "jog", "calibrate")          # Robot setup commands that move a wheel or an arm

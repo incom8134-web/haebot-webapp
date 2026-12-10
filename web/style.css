@@ -730,7 +730,7 @@ details.fold > summary h3 i { font-size: 15px; color: var(--mute); }
 details.fold > summary .st { margin-left: 8px; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------------------------------------------------------- robot setup */
-/* Same tokens as Data & Training. Status: green dot = ready, amber = to fix, grey = not done. */
+/* Same tokens as Training. Status: green dot = ready, amber = to fix, grey = not done. */
 .card.su { scroll-margin-top: calc(var(--bar-h) + 12px); }
 .card.su > .small.mute { margin: 6px 0 0; }
 .su-nav { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; margin: 0 0 6px; }
