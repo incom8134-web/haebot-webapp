@@ -21,36 +21,19 @@ def test_board_issues():
     assert sl.board_issues("empty", [], []) == [{"code": "empty", "ids": []}]
 
 
-def apply(plan, ids):
-    """Run a plan on a set of IDs the way the servo bus would: an ID may only move to a free ID."""
-    ids = set(ids)
-    for old, new in plan:
-        assert old in ids and new not in ids, (old, new, ids)
-        ids.remove(old)
-        ids.add(new)
-    return ids
+def test_cfg_targets_hand_out_id_1_last():
+    assert sl.cfg_targets("arm") == [6, 5, 4, 3, 2, 1]          # new motors arrive as ID 1: it is given out last
+    assert sl.cfg_targets("wheels") == [9, 10, 7, 8]           # front left, front right, rear left, rear right
+    assert dict(zip(sl.WHEEL_ORDER, sl.cfg_targets("wheels"))) == sl.WHEELS
 
 
-def test_wheel_plan_reaches_the_standard_layout():
-    # 9 Dec 2026: the new robot's wheels were set FR 7, FL 8, RR 9, RL 10 from the old notes
-    found = {"fr": 7, "fl": 8, "rr": 9, "rl": 10}
-    plan = sl.wheel_plan(found)
-    assert apply(plan, found.values()) == {7, 8, 9, 10}
-    where = dict(found)
-    for old, new in plan:
-        for p, i in where.items():
-            if i == old:
-                where[p] = new
-    assert where == sl.WHEELS
-    assert all(new != old for old, new in plan)
-
-
-def test_wheel_plan_nothing_to_do_and_refusals():
-    assert sl.wheel_plan(dict(sl.WHEELS)) == []
-    with pytest.raises(ValueError):
-        sl.wheel_plan({"fl": 9, "fr": 10, "rl": 7})          # one wheel not turned yet
-    with pytest.raises(ValueError):
-        sl.wheel_plan({"fl": 9, "fr": 9, "rl": 7, "rr": 8})  # the same ID twice
+def test_motor_1_is_parked_only_when_new_motors_are_coming():
+    t = sl.cfg_targets("arm")
+    assert sl.park_needed("arm", {1, 2, 3, 4, 5}, t)            # the gripper is still to come, as ID 1
+    assert not sl.park_needed("arm", {1, 2, 3, 4, 5, 6}, t)     # complete
+    assert not sl.park_needed("arm", set(), t)                  # all new: ID 1 is handed out last anyway
+    assert not sl.park_needed("wheels", {1}, sl.cfg_targets("wheels"))
+    assert sl.board_kind([2, 3, sl.PARK_ID], []) == "arm"       # a parked motor 1 still counts as an arm motor
 
 
 def test_travel_wraps_around():

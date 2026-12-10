@@ -795,6 +795,49 @@ img.su-snap.empty { visibility: hidden; }
   .su-num { font-size: 22px; }
 }
 
+/* Robot setup: parts, the plug-in session, camera slots */
+.su-parts { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.su-part { display: grid; gap: 10px; align-content: start; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel); }
+.su-part.done { border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); }
+.su-part > .row { flex-wrap: nowrap; }
+.su-part b { font-size: 14px; }
+.su-motors { display: flex; gap: 5px; }
+.su-motors span { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; border: 1px dashed var(--line-2); color: var(--mute); font-size: 12px; font-weight: 600; }
+.su-motors span.on { border: 1px solid transparent; background: var(--ok-soft); color: var(--ok); }
+.su-mini { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 6px; border: 1px solid var(--line-2); border-radius: 12px; }
+.su-mini button { display: grid; gap: 2px; justify-items: start; padding: 8px 10px; border: 0; border-radius: 8px; background: var(--raise-2); color: var(--mute); cursor: pointer; font: inherit; text-align: left; }
+.su-mini button.on { background: var(--ok-soft); color: var(--ok); }
+.su-mini button:disabled { cursor: default; }
+.su-mini button:not(:disabled):hover { outline: 1px solid var(--accent); }
+.su-mini small { font-size: 11px; }
+.su-mini b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.linkbtn { border: 0; background: none; padding: 6px 0; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; }
+.linkbtn:disabled { opacity: .4; cursor: default; }
+#su-leaders { margin-top: 8px; }
+.su-cfg { display: grid; gap: 14px; padding: 16px; border-radius: var(--r-sm); background: var(--raise-2); }
+.su-cfg-t { font-size: 15px; }
+.su-prompt { display: flex; gap: 12px; align-items: flex-start; }
+.su-prompt .su-pulse { margin-top: 7px; flex: none; }
+.su-prompt p { margin: 0; }
+.su-prompt .big { font-size: 18px; font-weight: 650; letter-spacing: -.01em; }
+.su-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.su-steps li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--panel); color: var(--mute); font-size: 12.5px; }
+.su-steps li b { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line-2); font-size: 11px; flex: none; }
+.su-steps li span { flex: 1; min-width: 0; }
+.su-steps li.have, .su-steps li.set { color: var(--ok); }
+.su-steps li.have b, .su-steps li.set b { background: var(--ok-soft); border-color: transparent; }
+.su-steps li.wait { color: var(--accent); font-weight: 600; outline: 1px solid var(--accent); }
+.su-steps li.skip { opacity: .6; }
+.su-slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.su-tile.cam.picking { outline: 2px solid var(--accent); }
+.su-pick { margin-top: 12px; padding: 12px; border-radius: var(--r-sm); background: var(--raise-2); display: grid; gap: 10px; }
+.su-pickcam { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel); color: var(--ink-2); cursor: pointer; font: inherit; text-align: left; }
+.su-pickcam:hover { border-color: var(--accent); }
+.su-switch { border-top: 0; padding-top: 4px; }
+.su-measure { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
+.su-measure summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.su-measure[open] summary { margin-bottom: 8px; }
+
 .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 20; max-width: min(92vw, 520px); margin: 0; padding: 10px 16px;
   border-radius: var(--r-sm); background: var(--ink); color: var(--bg); font-size: 13px; font-weight: 500; box-shadow: 0 8px 24px rgba(0, 0, 0, .25); }
 .toast.err { background: var(--warn); color: #fff; }

@@ -7,9 +7,10 @@ Reuses the old code: the device list and the board names come from the old regis
 (so101_servo_tester.Bus.change_id), "who has this port open" from scan_servos.users_of.
 
   setup_tool.py scan                       boards (motor IDs, shared IDs), cameras, lidar, role states. Read only
-  setup_tool.py listen SECONDS             the first motor turned by hand on any free board. Read only
-  setup_tool.py setid DEV NEW              only when exactly one motor answers on DEV, with clean reads
-  setup_tool.py renumber DEV OLD:NEW,...   several ID changes, each checked first (new ID free, old ID there)
+  setup_tool.py configure arm|wheels [--board DEV] [--fresh] [--exclude DEV,..]
+                                           plug the motors in one at a time, each new one gets the next number.
+                                           Reads 'skip' / 'finish' on stdin, prints one @SETUP event per line
+  setup_tool.py unpark DEV                 motor 1 back from its parking ID after a killed run
   setup_tool.py jog DEV ID[,ID...]         gentle arm test: each motor +9, -9 degrees, back, torque off
   setup_tool.py snap VIDEO OUT.jpg         one picture from a camera
 """
@@ -151,68 +152,167 @@ def scan() -> dict:
     return {"boards": boards, "cameras": cams, "lidars": lidars, "roles": roles}
 
 
-def listen(seconds: float) -> dict:
-    """Watch every free board; the first motor turned by hand (15 degrees, then still) wins."""
-    ports = {}
-    for dev in sorted(glob.glob("/dev/serial/by-id/*")):
-        if "Silicon_Labs" in dev or users(dev):
-            continue
+class Commands:
+    """Lines from the server on stdin: 'skip' (this motor is not there yet), 'finish' (stop here for now)."""
+
+    def __init__(self):
+        import queue
+        import threading
+        self.q = queue.Queue()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for line in sys.stdin:
+            self.q.put(line.strip())
+
+    def get(self) -> str | None:
         try:
-            p = Port(dev)
-        except OSError:
-            continue
-        ids = [s for s in sl.SCAN_IDS if p.ping(s)]
-        if ids:
-            ports[dev] = (p, ids)
-        else:
-            p.close()
-    if not ports:
-        return {"ok": False, "msg": "NO_BOARDS"}
+            return self.q.get_nowait()
+        except Exception:  # noqa: BLE001 - queue.Empty
+            return None
+
+
+class Finish(Exception):
+    pass
+
+
+def free_boards(exclude: set[str]) -> list[str]:
+    return [d for d in sorted(glob.glob("/dev/serial/by-id/*")) if "Silicon_Labs" not in d
+            and d not in exclude and os.path.realpath(d) not in exclude and not users(d)]
+
+
+def find_board(kind: str, exclude: set[str], cmds: Commands) -> str:
+    """Which board this part is on: the only free board that already holds such motors, else the board where
+    a motor is turned by hand or a new motor appears (its cable was just plugged in)."""
+    cands = free_boards(exclude)
+    ports, ids0 = {}, {}
     try:
-        hist: dict = {}
-        still: dict = {}
-        end = time.time() + seconds
-        while time.time() < end:
-            for dev, (p, ids) in ports.items():
-                for s in ids:
-                    v = p.pos(s)
+        for d in cands:
+            try:
+                ports[d] = Port(d)
+            except OSError:
+                continue
+            ids0[d] = {i for i in sl.SCAN_IDS if ports[d].ping(i)}
+        other = "arm" if kind == "wheels" else "wheels"     # an arm never takes the wheel board, and the other way round
+        for d in [d for d in ports if ids0[d] and sl.board_kind(sorted(ids0[d]), []) == other]:
+            ports.pop(d).close()
+        if not ports:
+            raise OSError("NO_BOARDS")
+        if len(ports) == 1:
+            return next(iter(ports))
+        out(ev="board_wait")
+        hist, still, next_ping = {}, {}, 0.0
+        while True:
+            c = cmds.get()
+            if c == "finish":
+                raise Finish
+            if time.time() >= next_ping:          # a new motor on a board: its cable was just plugged in
+                next_ping = time.time() + 1.0
+                for d, p in ports.items():
+                    if {i for i in sl.SCAN_IDS if p.ping(i)} - ids0[d]:
+                        return d
+            for d, p in ports.items():             # an arm moved by hand
+                for i in ids0[d]:
+                    v = p.pos(i)
                     if v is None:
                         continue
-                    h = hist.setdefault((dev, s), [])
+                    h = hist.setdefault((d, i), [])
                     if h and abs((v - h[-1] + 2048) % 4096 - 2048) >= 3:
-                        still[(dev, s)] = time.time()
+                        still[(d, i)] = time.time()
                     h.append(v)
-            travels = {k: sl.travel(h) for k, h in hist.items()}
-            best = sl.picked(travels)
+            best = sl.picked({k: sl.travel(h) for k, h in hist.items()})
             if best and time.time() - still.get(best, 0) > 0.6:
-                dev, sid = best
-                return {"ok": True, "dev": dev, "id": sid, "deg": round(travels[best] * 360 / sl.STEPS_PER_TURN)}
-            time.sleep(0.02)
-        return {"ok": False, "msg": "NOTHING_MOVED"}
+                return best[0]
+            time.sleep(0.03)
     finally:
-        for p, _ in ports.values():
+        for p in ports.values():
             p.close()
 
 
-def check_one(p: Port) -> int:
-    """The ID of the only motor on the board, or raises: setting an ID with two motors on would give both the same ID."""
-    ids = [s for s in range(0, 31) if p.ping(s)]
-    if len(ids) != 1:
-        raise ValueError("ONE_MOTOR" if ids else "NO_MOTOR")
-    if sum(p.pos(ids[0]) is not None for _ in range(20)) < 19:
-        raise ValueError("ONE_MOTOR")   # pings pass but reads crash: several motors share that ID
-    return ids[0]
-
-
-def change_ids(dev: str, steps: list[tuple[int, int]]) -> None:
+def configure(kind: str, board: str, fresh: bool, exclude: set[str]) -> None:
+    """Plug the motor cables in one at a time; each new motor gets the next number (setup_logic.cfg_targets).
+    Motors that already have their number are kept. Events go out as @SETUP lines (ev=...)."""
     from so101_servo_tester import Bus  # old code: the lerobot ID-change order
+    cmds = Commands()
+    targets = sl.cfg_targets(kind)
+    if not board:
+        try:
+            board = find_board(kind, exclude, cmds)
+        except Finish:
+            out(ev="end", ids=[])
+            return
+    out(ev="board", dev=board)
+    bus = Bus(board, BAUD)
+    ping = lambda: {i for i in sl.SCAN_IDS if bus.ping(i) is not None}  # noqa: E731
+    clean = lambda i: sum(bus.pk.read2ByteTxRx(bus.ph, i, ADDR_POS)[1] == bus.OK for _ in range(10)) >= 9  # noqa: E731
+    parked = False
+    try:
+        if fresh:                                  # start over: every motor cable off this board first
+            out(ev="unplug")
+            while ping():
+                if cmds.get() == "finish":
+                    raise Finish
+                time.sleep(0.5)
+        present = ping()
+        if kind == "arm" and sl.PARK_ID in present and 1 not in present:
+            parked = True                          # left parked by an interrupted run
+        elif sl.park_needed(kind, present, targets):
+            if bus.change_id(1, sl.PARK_ID) is None:
+                raise OSError("motor 1 did not answer after parking")
+            parked = True
+            present = (present - {1}) | {sl.PARK_ID}
+        known = set(present)
+        for tgt in targets:
+            if tgt in known or (tgt == 1 and parked):
+                out(ev="have", id=tgt)
+                continue
+            out(ev="prompt", id=tgt)
+            warned = None
+            while True:
+                c = cmds.get()
+                if c == "skip":
+                    out(ev="skip", id=tgt)
+                    break
+                if c == "finish":
+                    raise Finish
+                new = ping() - known
+                code = None
+                if len(new) > 1:
+                    code = "MANY_NEW"
+                elif new:
+                    old = new.pop()
+                    if not clean(old):
+                        code = "ONE_MOTOR"           # two new motors arrived on the same ID
+                    else:
+                        if old != tgt and bus.change_id(old, tgt) is None:
+                            raise OSError(f"motor {tgt} did not answer after the change")
+                        known.add(tgt)
+                        out(ev="set", old=old, id=tgt)
+                        break
+                if code != warned:
+                    out(ev="warn", code=code)
+                    warned = code
+                time.sleep(0.4)
+    except Finish:
+        pass
+    finally:
+        try:
+            now = ping()
+            if parked and 1 not in now and sl.PARK_ID in now:
+                bus.change_id(sl.PARK_ID, 1)
+            out(ev="end", ids=sorted(ping()))
+        finally:
+            bus.close()
+
+
+def unpark(dev: str) -> bool:
+    """After a run that was killed: motor 1 back from its parking ID, if nothing else took ID 1."""
+    from so101_servo_tester import Bus
     bus = Bus(dev, BAUD)
     try:
-        for old, new in steps:
-            if bus.ping(new) is not None or bus.ping(old) is None:
-                raise ValueError(f"ID {old}->{new}: new ID taken or old ID missing")
-            if bus.change_id(old, new) is None:
-                raise OSError(f"ID {new} did not answer after the change")
+        if bus.ping(1) is None and bus.ping(sl.PARK_ID) is not None:
+            return bus.change_id(sl.PARK_ID, 1) is not None
+        return False
     finally:
         bus.close()
 
@@ -287,29 +387,19 @@ def main(argv: list[str]) -> int:
     try:
         if cmd == "scan":
             out(ok=True, **scan())
-        elif cmd == "listen":
-            out(**listen(float(argv[1])))
-        elif cmd in ("setid", "renumber", "jog"):
+        elif cmd == "configure":       # configure KIND [--board DEV] [--fresh] [--exclude DEV,DEV]
+            args = argv[2:]
+            opt = lambda k: args[args.index(k) + 1] if k in args else ""  # noqa: E731
+            configure(argv[1], opt("--board"), "--fresh" in args, {x for x in opt("--exclude").split(",") if x})
+        elif cmd in ("jog", "unpark"):
             dev = argv[1]
             if users(dev):
                 out(ok=False, msg="BUSY")
                 return 1
-            if cmd == "setid":
-                p = Port(dev)
-                try:
-                    old = check_one(p)
-                finally:
-                    p.close()
-                new = int(argv[2])
-                if old != new:
-                    change_ids(dev, [(old, new)])
-                out(ok=True, old=old, new=new)
-            elif cmd == "renumber":
-                steps = [tuple(int(x) for x in s.split(":")) for s in argv[2].split(",") if s]
-                change_ids(dev, steps)
-                out(ok=True, steps=steps)
-            else:
+            if cmd == "jog":
                 out(ok=True, results=jog(dev, [int(x) for x in argv[2].split(",")]))
+            else:
+                out(ok=True, done=unpark(dev))
         elif cmd == "snap":
             snap(argv[1], argv[2])
             out(ok=True)

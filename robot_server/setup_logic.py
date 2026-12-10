@@ -10,10 +10,11 @@ ARM_IDS = (1, 2, 3, 4, 5, 6)
 ARM_JOINTS = {1: "shoulder_pan", 2: "shoulder_lift", 3: "elbow_flex", 4: "wrist_flex", 5: "wrist_roll", 6: "gripper"}
 WHEELS = {"fl": 9, "fr": 10, "rl": 7, "rr": 8}       # position -> standard motor ID
 WHEEL_IDS = tuple(sorted(WHEELS.values()))
+WHEEL_ORDER = ("fl", "fr", "rl", "rr")
 ARM_ROLES = ("right_follower", "left_follower", "right_leader", "left_leader")
 CAM_ROLES = ("cam_right_wrist", "cam_left_wrist")
-SCAN_IDS = range(0, 21)          # new motors are ID 1, temporary IDs while renumbering are 20+
-TEMP_ID = 20
+PARK_ID = 21                     # motor 1 waits here while new motors (all ID 1 from the factory) are plugged in
+SCAN_IDS = list(range(0, 13)) + [PARK_ID]   # factory 1, arms 1-6, wheels 7-10, and a parked motor 1
 MOVED_DEG = 15.0                 # a hand move counts from this much travel
 STEPS_PER_TURN = 4096
 
@@ -21,7 +22,7 @@ STEPS_PER_TURN = 4096
 def board_kind(ids: list[int], shared: list[int]) -> str:
     """What a servo board drives, from the motor IDs that answer.
     'new' = several factory-new motors all on ID 1 (cannot tell arm from wheels yet)."""
-    s = set(ids)
+    s = {1 if i == PARK_ID else i for i in ids}
     if not s:
         return "empty"
     if s == {1} and 1 in shared:
@@ -51,21 +52,16 @@ def board_issues(kind: str, ids: list[int], shared: list[int]) -> list[dict]:
     return out
 
 
-def wheel_plan(found: dict[str, int]) -> list[tuple[int, int]]:
-    """ID changes (old, new) that bring the wheels found by hand to the standard layout.
-    found: position -> the ID that moved when that wheel was turned. Every old ID first goes to a
-    temporary ID, then to its new one, so swaps and cycles never meet an ID that is still taken."""
-    if set(found) != set(WHEELS):
-        raise ValueError("turn all four wheels first")
-    if len(set(found.values())) != 4:
-        raise ValueError("two wheels answered with the same ID")
-    moves = [(found[p], WHEELS[p]) for p in sorted(WHEELS) if found[p] != WHEELS[p]]
-    if not moves:
-        return []
-    if any(old >= TEMP_ID for old, _ in moves):
-        raise ValueError("a wheel has a temporary ID: scan again")
-    temps = {old: TEMP_ID + i for i, (old, _) in enumerate(moves)}
-    return [(old, temps[old]) for old, _ in moves] + [(temps[old], new) for old, new in moves]
+def cfg_targets(kind: str) -> list[int]:
+    """The motor IDs a part gets, in the order its cables are plugged in. An arm goes 6 (gripper) down to 1:
+    every new motor arrives as ID 1, so ID 1 is handed out last and never meets another ID 1."""
+    return [6, 5, 4, 3, 2, 1] if kind == "arm" else [WHEELS[p] for p in WHEEL_ORDER]
+
+
+def park_needed(kind: str, present: set[int], targets: list[int]) -> bool:
+    """An arm with a motor already on ID 1 that still misses motors: park motor 1 (PARK_ID) so the
+    new ones, which arrive as ID 1, do not share its ID."""
+    return kind == "arm" and 1 in present and any(t not in present for t in targets)
 
 
 def travel(positions: list[int]) -> int:
