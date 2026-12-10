@@ -66,53 +66,41 @@
   <div id="setup" hidden>
     <div class="shead">
       <div class="grow"><h1 data-i18n="su.name">Robot setup</h1>
-        <p class="mute small" data-i18n="su.sub">Find, name and test every part. Nothing moves until you confirm.</p></div>
+        <p class="mute small" data-i18n="su.sub">Set up each part once. Skip what you do not have yet and add it later.</p></div>
       <button id="su-scan" class="btn" type="button"><i class="ri-refresh-line"></i><span data-i18n="su.scan">Scan</span></button>
       <button id="lock-btn" class="btn" type="button"><i class="ri-lock-line"></i><span data-i18n="eng.lock">Lock</span></button>
     </div>
 
     <nav class="su-nav" id="su-nav" data-i18n-aria="su.name" aria-label="Robot setup">
-      <a href="#su-boards" data-k="boards"><i></i><span data-i18n="su.boards">Boards</span></a>
-      <a href="#su-arms" data-k="arms"><i></i><span data-i18n="su.arms">Arms</span></a>
-      <a href="#su-wheels" data-k="wheels"><i></i><span data-i18n="su.wheels">Wheels</span></a>
+      <a href="#su-parts" data-k="parts"><i></i><span data-i18n="su.parts">Parts</span></a>
       <a href="#su-cams" data-k="cams"><i></i><span data-i18n="su.cams">Cameras</span></a>
       <a href="#lidar" data-k="lidar"><i></i><span data-i18n="su.lidar">Lidar</span></a>
       <a href="#su-calib" data-k="calib"><i></i><span data-i18n="su.calib">Calibration</span></a>
     </nav>
 
-    <div id="su-busy" class="su-busy" role="status" hidden><span class="su-pulse" aria-hidden="true"></span><span id="su-busy-t"></span><span class="grow"></span><b id="su-busy-s"></b></div>
-
-    <!-- BOARDS: every USB servo board, what it drives, motor IDs, problems -->
-    <section class="card su" id="su-boards">
-      <div class="row head"><h3><i class="ri-usb-line"></i><span data-i18n="su.boards">Boards</span></h3><span class="grow"></span><span id="su-boards-st" class="chk-sum"></span></div>
-      <div id="su-board-list" class="su-grid"></div>
+    <!-- PARTS: each part's motor cables are plugged in one at a time; each new motor gets the next number -->
+    <section class="card su" id="su-parts">
+      <div class="row head"><h3><i class="ri-robot-2-line"></i><span data-i18n="su.parts">Parts</span></h3><span class="grow"></span><span id="su-parts-st" class="chk-sum"></span></div>
+      <div id="su-cfg" class="su-cfg" hidden></div>
+      <div id="su-part-list" class="su-parts"></div>
+      <button id="su-leaders" class="linkbtn" type="button"></button>
     </section>
 
-    <!-- ARMS: move an arm by hand, the board that saw it gets the arm's name -->
-    <section class="card su" id="su-arms">
-      <div class="row head"><h3><i class="ri-robot-2-line"></i><span data-i18n="su.arms">Arms</span></h3><span class="grow"></span><span id="su-arms-st" class="chk-sum"></span></div>
-      <p class="small mute" data-i18n="su.arms.how">Press Find, then move that arm a little by hand.</p>
-      <div id="su-arm-list" class="su-rows"></div>
-    </section>
-
-    <!-- WHEELS: seen from above, front up -->
-    <section class="card su" id="su-wheels">
-      <div class="row head"><h3><i class="ri-steering-2-line"></i><span data-i18n="su.wheels">Wheels</span></h3><span class="grow"></span><span id="su-wheels-st" class="chk-sum"></span></div>
-      <p id="su-wheels-how" class="small mute"></p>
-      <div class="su-wheelmap" id="su-wheelmap"></div>
-      <div class="stepfoot" id="su-wheel-foot"></div>
-    </section>
-
-    <!-- CAMERAS: the top camera is found by itself; tell the two wrist cameras apart by their picture -->
+    <!-- CAMERAS: three slots; the main camera is found by itself, the wrist cameras by their picture -->
     <section class="card su" id="su-cams">
       <div class="row head"><h3><i class="ri-camera-3-line"></i><span data-i18n="su.cams">Cameras</span></h3><span class="grow"></span><span id="su-cams-st" class="chk-sum"></span></div>
-      <div id="su-cam-list" class="su-grid cams"></div>
+      <div id="su-cam-list" class="su-slots"></div>
+      <div id="su-pick" class="su-pick" hidden></div>
     </section>
 
     <!-- LIDAR: name the lidar, then two snapshots set the front and the robot's shape (robot_server/lidar_setup.py) -->
     <section class="card su" id="lidar">
       <div class="row head"><h3><i class="ri-radar-line"></i><span data-i18n="ls.title">Lidar setup</span></h3><span class="grow"></span><span id="ls-st" class="chk-sum"></span></div>
       <div id="su-lidar-dev" class="su-row"></div>
+      <div class="su-item su-switch"><div class="grow"><b data-i18n="su.l.stop">Obstacle stop</b><span id="su-obst-t" class="small mute"></span></div>
+        <label class="switch"><input type="checkbox" id="su-obst"><span class="track"></span><span id="su-obst-l"></span></label></div>
+      <details class="su-measure" id="su-measure">
+      <summary data-i18n="su.l.measure">Measure the lidar position</summary>
       <p class="small mute" data-i18n="ls.what">Two snapshots set the front and the robot's shape, then obstacle stop turns on. Nothing moves.</p>
       <div class="lsgrid">
         <table class="kv" id="ls-now"></table>
@@ -140,6 +128,7 @@
       <div class="stepfoot"><button id="ls-start" class="btn" type="button"><i class="ri-play-line"></i><span id="ls-start-t">Start lidar setup</span></button>
         <button id="ls-cancel" class="btn" type="button" hidden><span data-i18n="ls.cancel">Cancel</span></button>
         <span class="grow"></span><span id="ls-busy" class="small mute" hidden data-i18n="ls.busy">Measuring...</span></div>
+      </details>
     </section>
 
     <!-- CALIBRATION: LeRobot's own calibration, its two Enter presses come from here -->
@@ -153,7 +142,7 @@
         </ol>
         <pre id="su-cal-out" class="su-out"></pre>
         <div class="stepfoot">
-          <button id="su-cal-next" class="btn primary" type="button"><i class="ri-arrow-right-line"></i><span id="su-cal-next-t">Next</span></button>
+          <button id="su-cal-next" class="btn primary" type="button"><i class="ri-check-line"></i><span id="su-cal-next-t">Done</span></button>
           <button id="su-cal-stop" class="btn" type="button"><span data-i18n="su.cal.stop">Stop</span></button>
         </div>
       </div>

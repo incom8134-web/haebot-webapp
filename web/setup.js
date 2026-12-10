@@ -2,16 +2,17 @@
 /*
  * HAEBOT Robot setup - browser side.
  *
- * Makes a new robot usable without typing serial numbers: boards are found and named, motors get the
- * standard IDs, arms and wheels are found by turning them by hand, the wrist cameras are told apart by
- * their picture, then the lidar and the arms are set up. The server does the work (robot_server/setup.py);
- * this page only shows its "setup" values and sends {t: "setup", cmd}. Locked until this page is the
- * operator (same sign-in as Training). Anything that moves or writes asks first.
+ * Makes a new robot usable without typing serial numbers. Parts (right arm, left arm, wheels, leader arms):
+ * press Set up, plug the motor cables in one at a time, each new motor gets its number; skip what is not
+ * there yet and add it later. Then the three cameras, the lidar (with its on / off switch) and the arm
+ * calibration. The server does the work (robot_server/setup.py); this page shows its "setup" values and
+ * sends {t: "setup", cmd}. Locked until this page has control (same sign-in as Training).
  */
 const $ = (id) => document.getElementById(id);
 const esc = (s) => Kiro.esc(s);
 
-const st = { open: false, server: null, robot: null, studio: null, at: 0, rtt: null, seenT: null, snapT: {} };
+const st = { open: false, server: null, robot: null, studio: null, at: 0, rtt: null, seenT: null, snapT: {}, pick: null };
+try { st.leaders = localStorage.getItem("kiro-setup-leaders") === "1"; } catch (e) { st.leaders = false; }
 const isOperator = () => !!st.server && st.server.you.role === "operator";
 const isEngineer = () => !!st.server && !!st.server.you.engineer;
 const S = () => (st.studio && st.studio.setup) || null;
@@ -20,6 +21,7 @@ const serverNow = () => (st.studio ? st.studio.now + (performance.now() - st.at)
 
 const ARM_ROLES = ["right_follower", "left_follower", "right_leader", "left_leader"];
 const WHEEL_POS = ["fl", "fr", "rl", "rr"];
+const CAM_SLOTS = ["main", "cam_right_wrist", "cam_left_wrist"];
 const roleName = (r) => t("su.role." + r);
 const posName = (p) => t("su.pos." + p);
 
@@ -37,7 +39,8 @@ function connect() {
         st.server = m;
         if (was && !isEngineer()) relock();
         renderTop(); renderLock();
-      } else if (m.t === "robot") { st.robot = m; renderTop(); }
+        if (isEngineer() && S()) renderLidarDev();         // the obstacle stop switch follows the server
+      } else if (m.t === "robot") { st.robot = m; renderTop(); if (isEngineer() && S()) renderLidarDev(); }
       else if (m.t === "studio") {
         if (!isEngineer()) return;
         const first = !st.studio;
@@ -57,7 +60,7 @@ function connect() {
 
 function relock() {
   st.studio = null;
-  for (const id of ["su-board-list", "su-arm-list", "su-wheelmap", "su-wheel-foot", "su-cam-list", "su-calib-list", "su-lidar-dev"]) {
+  for (const id of ["su-cfg", "su-part-list", "su-cam-list", "su-pick", "su-calib-list", "su-lidar-dev"]) {
     const el = $(id); el.innerHTML = ""; delete el.dataset.html;
   }
 }
@@ -97,12 +100,7 @@ function announce() {
   if (!L.ok) { toast(errText(L.msg), true); return; }
   const d = L.data || {};
   const say = {
-    find_arm: () => t("su.n.arm", { role: roleName(d.role) }),
-    find_wheel: () => t("su.n.wheel", { pos: posName(d.pos), id: d.id }) +
-      ((d.cleared || []).length ? " · " + t("su.n.cleared", { pos: d.cleared.map(posName).join(", ") }) : ""),
-    fix_wheels: () => t("su.n.wheels"),
     register: () => t("su.n.named", { role: roleName(d.role) }),
-    setid: () => t("su.n.setid", { old: d.old, id: d.new }),
     spin: () => t("su.n.spin", { id: d.id }),
     jog: () => t("su.n.jog"),
     forget: () => t("su.n.forget", { n: (d.removed || []).length }),
@@ -173,7 +171,7 @@ $("unlock").addEventListener("submit", (e) => {
 $("lock-btn").addEventListener("click", () => send({ t: "engineer", lock: true }));
 
 // --------------------------------------------------------------- actions
-const MOVES = ["spin", "jog", "calibrate"], WRITES = ["setid", "fix_wheels", "forget"];
+const MOVES = ["spin", "jog", "calibrate"], WRITES = ["forget"];
 function act(cmd, extra, ask) {
   const msg = Object.assign({ t: "setup", cmd }, extra || {});
   if (ask && !confirm(ask)) return;
@@ -188,36 +186,41 @@ $("su-forget").addEventListener("click", () => {
   if (!gone.length) { toast(t("su.n.forget", { n: 0 })); return; }
   act("forget", {}, t("su.ask.forget", { list: gone.join(", ") }));
 });
+$("su-leaders").addEventListener("click", () => {
+  st.leaders = !st.leaders;
+  try { localStorage.setItem("kiro-setup-leaders", st.leaders ? "1" : "0"); } catch (e) { /* ignore */ }
+  renderSetup();
+});
 $("setup").addEventListener("click", (e) => {
   const b = e.target.closest("[data-act]");
   if (!b || b.disabled) return;
   const d = b.dataset;
-  if (d.act === "find_arm") act("find_arm", { role: d.role });
+  if (d.act === "cfg") act("cfg_start", { role: d.role });
+  else if (d.act === "cfg_fresh") act("cfg_start", { role: d.role, fresh: true }, t("su.ask.fresh"));
+  else if (["cfg_skip", "cfg_finish", "cfg_close"].includes(d.act)) send({ t: "setup", cmd: d.act });
   else if (d.act === "jog") act("jog", { role: d.role }, t("su.ask.jog", { role: roleName(d.role) }));
-  else if (d.act === "find_wheel") act("find_wheel", { pos: d.pos });
   else if (d.act === "spin") act("spin", { pos: d.pos }, t("su.ask.spin", { pos: posName(d.pos) }));
-  else if (d.act === "fix_wheels") {
-    const f = S().wheels || {}, all = WHEEL_POS.every((p) => f[p] != null);
-    const change = all && WHEEL_POS.some((p) => f[p] !== S().standard[p]);
-    act("fix_wheels", {}, t(change ? "su.ask.wheels" : "su.ask.wheelsname"));
-  }
-  else if (d.act === "register") act("register", { role: d.role, dev: d.dev });
-  else if (d.act === "setid") {
-    const sel = b.parentElement.querySelector("select");
-    const id = Number(d.id || (sel && sel.value));
-    if (id) act("setid", { dev: d.dev, id }, t("su.ask.setid", { id }));
-  } else if (d.act === "calibrate") act("calibrate", { role: d.role }, t("su.ask.calib", { role: roleName(d.role) }));
+  else if (d.act === "pick") { st.pick = d.role; renderCams(); }
+  else if (d.act === "pick_close") { st.pick = null; renderCams(); }
+  else if (d.act === "register") { st.pick = null; act("register", { role: d.role, dev: d.dev }); }
+  else if (d.act === "calibrate") act("calibrate", { role: d.role }, t("su.ask.calib", { role: roleName(d.role) }));
   else if (d.act === "snap") { st.snapT[d.dev] = Date.now(); delete $("su-cam-list").dataset.html; renderCams(); }
 });
 $("su-cal-next").addEventListener("click", () => send({ t: "setup", cmd: "calib_next" }));
 $("su-cal-stop").addEventListener("click", () => send({ t: "setup", cmd: "calib_stop" }));
+$("su-obst").addEventListener("change", () => {
+  const on = $("su-obst").checked;
+  if (!on && !confirm(t("su.l.ask"))) { $("su-obst").checked = true; return; }
+  send({ t: "guard", on });
+});
 
 // ---------------------------------------------------------------- render
 function put(id, html) {
   const el = $(id), key = html + LANG;
   if (el.dataset.html !== key) { el.innerHTML = html; el.dataset.html = key; }
 }
-const blocked = () => !S() || !!S().busy || !!(st.server && st.server.estop);
+const cfgOn = () => !!(S() && S().cfg);
+const blocked = () => !S() || !!S().busy || cfgOn() || !!(st.server && st.server.estop);
 const dis = (extra) => (blocked() || extra ? " disabled" : "");
 function chip(id, ok, text) {
   const el = $(id);
@@ -227,123 +230,122 @@ function chip(id, ok, text) {
 const boards = () => (scan() && scan().boards) || [];
 const roleState = (r) => ((scan() && scan().roles[r]) || {}).state || "none";
 const boardOf = (role) => boards().find((b) => b.role === role);
-const wheelBoard = () => boards().find((b) => b.kind === "wheels") || boards().find((b) => b.kind === "new");
-
-function idPills(b) {
-  const want = b.kind === "wheels" ? [7, 8, 9, 10] : b.kind === "arm" ? [1, 2, 3, 4, 5, 6] : b.ids;
-  return `<div class="su-ids">${want.map((i) => {
-    const cls = b.shared.includes(i) ? "warn" : b.ids.includes(i) ? "on" : "";
-    return `<span class="${cls}" title="${esc(b.kind === "arm" ? t("su.j." + i) : "")}">${i}</span>`;
-  }).join("")}</div>`;
-}
-function issueText(b) {
-  if (b.busy) return t("su.i.busy", { prog: b.busy });
-  return (b.issues || []).map((i) => t("su.i." + i.code, { ids: i.ids.join(", ") })).join(" · ");
-}
-function idOptions(b) {
-  const arm = [1, 2, 3, 4, 5, 6].map((i) => `<option value="${i}">${i} · ${esc(t("su.j." + i))}</option>`).join("");
-  const wheel = WHEEL_POS.map((p) => `<option value="${S().standard[p]}">${S().standard[p]} · ${esc(posName(p))}</option>`).join("");
-  if (b.kind === "arm") return arm;
-  if (b.kind === "wheels") return wheel;
-  return `<optgroup label="${esc(t("su.arms"))}">${arm}</optgroup><optgroup label="${esc(t("su.wheels"))}">${wheel}</optgroup>`;
+const kindOf = (role) => (role === "base" ? "wheels" : "arm");
+const targets = (role) => S().targets[kindOf(role)];
+const motorName = (role, id) => (role === "base" ? posName(WHEEL_POS[targets(role).indexOf(id)]) : t("su.j." + id));
+/* What a part has now: its named board's motors (a parked motor 1 counts as 1). */
+function part(role) {
+  const b = boardOf(role), named = roleState(role) === "ok" && !!b;
+  const ids = b ? new Set(b.ids.map((i) => (i === 21 ? 1 : i))) : new Set();
+  const want = targets(role), have = want.filter((i) => ids.has(i));
+  return { b, named, have, want, done: named && have.length === want.length };
 }
 
-function renderBoards() {
-  const list = boards();
-  const html = !scan() ? `<p class="small mute">${esc(t("su.scanning"))}</p>` : !list.length ? `<p class="small mute">${esc(t("su.b.none"))}</p>` :
-    list.map((b) => {
-      const issue = issueText(b);
-      const fix = !b.busy && (b.issues || []).some((i) => ["missing", "shared"].includes(i.code));
-      const title = b.role ? roleName(b.role) : t("su.b.unnamed");
-      return `<div class="su-tile${issue ? " attn" : ""}">
-        <div class="row"><b>${esc(title)}</b><span class="grow"></span><span class="chip${b.kind === "arm" || b.kind === "wheels" ? " pass" : ""}">${esc(t("su.k." + b.kind))}</span></div>
-        ${b.ids.length || b.kind === "arm" || b.kind === "wheels" ? idPills(b) : ""}
-        <p class="small mute">${esc([b.port && t("su.b.port", { port: b.port }), b.volt && `${b.volt.toFixed(1)} V`].filter(Boolean).join(" · "))}</p>
-        ${issue ? `<p class="small warn">${esc(issue)}</p>` : ""}
-        ${fix ? `<details class="su-fix"><summary>${esc(t("su.b.setid"))}</summary>
-          <p class="small mute">${esc(t("su.b.setid.how"))}</p>
-          <div class="row"><select aria-label="${esc(t("su.b.setid"))}">${idOptions(b)}</select>
-          <button class="btn" type="button" data-act="setid" data-dev="${esc(b.dev)}"${dis()}>${esc(t("su.set"))}</button></div></details>` : ""}
-      </div>`;
-    }).join("");
-  put("su-board-list", html);
-  const bad = list.filter((b) => issueText(b)).length;
-  chip("su-boards-st", scan() && list.length && !bad, !scan() ? "…" : bad ? t("su.st.fix", { n: bad }) : list.length ? t("su.st.ok") : t("su.st.none"));
-}
-
-function renderArms() {
-  const s = S();
-  const html = ARM_ROLES.map((r) => {
-    const state = roleState(r), b = boardOf(r), ok = state === "ok";
-    const leader = r.endsWith("leader");
-    const sub = ok && b ? t("su.a.motors", { ids: b.ids.filter((i) => i <= 6).join(" ") }) + (issueText(b) ? " · " + issueText(b) : "")
-      : leader ? t("su.a.optional") : t("su.a.notyet");
-    const jog = s.jog[r];
+function renderParts() {
+  const roles = ["right_follower", "left_follower", "base"].concat(st.leaders ? ["right_leader", "left_leader"] : []);
+  const html = !scan() ? `<p class="small mute">${esc(t("su.scanning"))}</p>` : roles.map((r) => {
+    const p = part(r);
+    const status = p.done ? t("su.part.ready") : p.named ? t("su.part.of", { n: p.have.length, of: p.want.length }) : t("su.part.none");
+    const dots = r === "base"
+      ? `<div class="su-mini">${WHEEL_POS.map((w) => {
+          const id = S().wheels[w], has = p.have.includes(id);
+          return `<button type="button" class="${has ? "on" : ""}" data-act="spin" data-pos="${w}" title="${esc(t("su.part.spin", { pos: posName(w) }))}"${dis(!p.named || !has)}>
+            <small>${esc(posName(w))}</small><b>${id}</b></button>`;
+        }).join("")}</div>`
+      : `<div class="su-motors">${[1, 2, 3, 4, 5, 6].map((i) => `<span class="${p.have.includes(i) ? "on" : ""}" title="${esc(t("su.j." + i))}">${i}</span>`).join("")}</div>`;
+    const main = p.done ? "" : `<button class="btn primary" type="button" data-act="cfg" data-role="${r}"${dis()}><i class="ri-plug-line"></i><span>${esc(t(p.named ? "su.part.add" : "su.part.setup"))}</span></button>`;
+    const test = r !== "base" && r.endsWith("follower") && p.named
+      ? `<button class="btn" type="button" data-act="jog" data-role="${r}"${dis()}><i class="ri-play-line"></i><span>${esc(t("su.test"))}</span></button>` : "";
+    const again = p.named ? `<button class="linkbtn" type="button" data-act="cfg_fresh" data-role="${r}"${dis()}>${esc(t("su.part.again"))}</button>` : "";
+    const jog = S().jog[r];
     const jogHtml = jog ? `<div class="su-jog">${jog.map((j) => `<span class="chip ${j.ok ? "pass" : "fail"}" title="${esc(t("su.j." + j.id))}">${j.id} ${j.ok ? "✓" : j.skip ? "–" : `${j.up}° / ${j.down}°`}</span>`).join("")}</div>` : "";
-    const finding = s.busy && s.busy.cmd === "find_arm" && s.busy.what === r;
-    return `<div class="su-item"><i class="su-dot ${ok ? "ok" : state === "pending" || state === "warn" ? "warn" : ""}"></i>
-      <div class="grow"><b>${esc(roleName(r))}</b><span class="small mute">${esc(sub)}</span>${jogHtml}</div>
-      <button class="btn${finding ? " on" : ""}" type="button" data-act="find_arm" data-role="${r}"${dis()}><i class="ri-hand"></i><span>${esc(t(ok ? "su.again" : "su.find"))}</span></button>
-      ${!leader ? `<button class="btn" type="button" data-act="jog" data-role="${r}"${dis(!ok || !b)}><i class="ri-play-line"></i><span>${esc(t("su.test"))}</span></button>` : ""}
-    </div>`;
+    return `<div class="su-part${p.done ? " done" : ""}">
+      <div class="row"><b>${esc(roleName(r))}</b><span class="grow"></span><span class="chip${p.done ? " pass" : p.named ? " fail" : ""}">${esc(status)}</span></div>
+      ${dots}${jogHtml}
+      <div class="row">${main}${test}<span class="grow"></span>${again}</div></div>`;
   }).join("");
-  put("su-arm-list", html);
-  const need = ["right_follower", "left_follower"], done = need.filter((r) => roleState(r) === "ok").length;
-  chip("su-arms-st", done === need.length, done === need.length ? t("su.st.ok") : t("su.st.of", { n: done, of: need.length }));
+  put("su-part-list", html);
+  $("su-part-list").hidden = cfgOn();
+  $("su-leaders").hidden = cfgOn();
+  $("su-leaders").textContent = t(st.leaders ? "su.leader.hide" : "su.leader.add");
+  const ready = ["right_follower", "left_follower", "base"].filter((r) => scan() && part(r).done).length;
+  chip("su-parts-st", ready === 3, ready === 3 ? t("su.st.ok") : t("su.st.of", { n: ready, of: 3 }));
 }
 
-function renderWheels() {
-  const s = S(), wb = wheelBoard(), found = s.wheels || {};
-  const isNew = wb && wb.kind === "new";
-  $("su-wheels-how").textContent = !scan() ? "" : !wb ? t("su.w.none") : isNew ? t("su.w.new") : t("su.w.how");
-  const tile = (p) => {
-    const want = s.standard[p], got = found[p];
-    const finding = s.busy && s.busy.cmd === "find_wheel" && s.busy.what === p;
-    const num = got == null ? "–" : String(got);
-    const off = got != null && got !== want;
-    const buttons = isNew
-      ? `<button class="btn" type="button" data-act="setid" data-dev="${esc(wb.dev)}" data-id="${want}"${dis()}>${esc(t("su.w.setto", { id: want }))}</button>`
-      : `<button class="btn${finding ? " on" : ""}" type="button" data-act="find_wheel" data-pos="${p}"${dis(!wb)}><i class="ri-hand"></i><span>${esc(t("su.find"))}</span></button>
-         <button class="btn" type="button" data-act="spin" data-pos="${p}"${dis(!wb || roleState("base") !== "ok" || !(wb.ids || []).includes(want))}><i class="ri-play-line"></i><span>${esc(t("su.test"))}</span></button>`;
-    return `<div class="su-wheel ${p}${off ? " attn" : got === want ? " done" : ""}">
-      <span class="small mute">${esc(posName(p))}</span>
-      <b class="su-num">${esc(num)}${off ? `<small> → ${want}</small>` : ""}</b>
-      <div class="row">${buttons}</div></div>`;
-  };
-  put("su-wheelmap", `<div class="su-front">${esc(t("su.w.front"))} <i class="ri-arrow-up-line"></i></div>
-    <div class="su-body">${WHEEL_POS.map(tile).join("")}</div>`);
-  const all = WHEEL_POS.every((p) => found[p] != null);
-  const standard = all && WHEEL_POS.every((p) => found[p] === s.standard[p]);
-  const baseOk = roleState("base") === "ok";
-  // One button: Save wheels. With all four found it also gives them the standard numbers.
-  const note = all && !standard ? t("su.w.renumber") : !all ? t("su.w.keep") : "";
-  const foot = !wb || isNew || wb.kind !== "wheels" || (baseOk && (!all || standard)) ? ""
-    : `<button class="btn primary" type="button" data-act="fix_wheels"${dis()}><i class="ri-save-3-line"></i><span>${esc(t("su.w.save"))}</span></button>
-       <span class="small mute">${esc(note)}</span>`;
-  put("su-wheel-foot", foot);
-  const ready = baseOk && wb && wb.kind === "wheels" && !issueText(wb);
-  chip("su-wheels-st", ready, ready ? t("su.st.ok") : t("su.st.todo"));
+/* The plug-in session: one big instruction at a time. */
+function renderCfg() {
+  const c = S().cfg;
+  $("su-cfg").hidden = !c;
+  if (!c) { put("su-cfg", ""); return; }
+  const r = c.role, wheels = c.kind === "wheels";
+  let big = "", small = "", buttons = "";
+  const finish = `<button class="btn" type="button" data-act="cfg_finish">${esc(t("su.cfg.finish"))}</button>`;
+  if (c.phase === "board") {
+    big = t(wheels ? "su.cfg.board.wheels" : "su.cfg.board.arm");
+    buttons = finish;
+  } else if (c.phase === "unplug") {
+    big = t("su.cfg.unplug");
+    buttons = finish;
+  } else if (c.phase === "motors" && c.current != null) {
+    big = t("su.cfg.plug", { part: motorName(r, c.current) });
+    small = t("su.cfg.becomes", { id: c.current });
+    buttons = `<button class="btn" type="button" data-act="cfg_skip">${esc(t("su.cfg.skip"))}</button>${finish}`;
+  } else if (c.phase === "motors" || c.phase === "saving") {
+    big = t("su.cfg.saving");
+  } else if (c.phase === "done") {
+    const got = c.order.filter((i) => ["have", "set"].includes(c.items[i])).length;
+    big = t("su.cfg.done", { n: got, of: c.order.length });
+    small = got < c.order.length ? t("su.cfg.later") : "";
+    buttons = `<button class="btn primary" type="button" data-act="cfg_close">${esc(t("su.cfg.close"))}</button>`;
+  } else if (c.phase === "error") {
+    big = errText(c.msg);
+    buttons = `<button class="btn primary" type="button" data-act="cfg_close">${esc(t("su.cfg.close"))}</button>`;
+  }
+  const live = ["board", "unplug", "motors"].includes(c.phase) && c.current != null || c.phase === "board" || c.phase === "unplug";
+  const steps = c.order.map((i) => {
+    const s = c.items[String(i)];
+    const icon = s === "have" || s === "set" ? "ri-check-line" : s === "skip" ? "ri-subtract-line" : s === "wait" ? "ri-plug-line" : "";
+    return `<li class="${s}"><b>${i}</b><span>${esc(motorName(r, i))}</span><i class="${icon}"></i></li>`;
+  }).join("");
+  put("su-cfg", `<div class="row"><b class="su-cfg-t">${esc(roleName(r))}</b><span class="grow"></span></div>
+    <div class="su-prompt${live ? " live" : ""}">${live ? '<span class="su-pulse" aria-hidden="true"></span>' : ""}<div>
+      <p class="big">${esc(big)}</p>${small ? `<p class="small mute">${esc(small)}</p>` : ""}
+      ${c.warn ? `<p class="small warn">${esc(t("su.cfg.w." + c.warn))}</p>` : ""}</div></div>
+    ${c.phase === "board" ? "" : `<ol class="su-steps">${steps}</ol>`}
+    <div class="stepfoot">${buttons}</div>`);
 }
 
+function camPic(dev) {
+  if (S().mock || !dev) return `<div class="su-snap empty"><i class="ri-image-line"></i></div>`;
+  const v = dev.replace("/dev/", ""), ts = st.snapT[dev] || Math.round(((scan() && scan().t) || 0) * 1000);
+  return `<img class="su-snap" alt="" loading="lazy" src="/api/setup/snap/${esc(v)}.jpg?ts=${ts}" onerror="this.classList.add('empty')">`;
+}
 function renderCams() {
   const sc = scan(), cams = (sc && sc.cameras) || [];
-  const html = !sc ? "" : !cams.length ? `<p class="small mute">${esc(t("su.c.none"))}</p>` : cams.map((c) => {
-    const v = c.dev.replace("/dev/", "");
-    const ts = st.snapT[c.dev] || Math.round((sc.t || 0) * 1000);
-    const img = S().mock ? `<div class="su-snap empty"><i class="ri-image-line"></i></div>`
-      : `<img class="su-snap" alt="" loading="lazy" src="/api/setup/snap/${esc(v)}.jpg?ts=${ts}" onerror="this.classList.add('empty')">`;
-    const roles = c.top ? `<span class="chip pass">${esc(t("su.c.auto"))}</span>` : ["cam_right_wrist", "cam_left_wrist"].map((r) =>
-      `<button class="btn${c.role === r ? " on" : ""}" type="button" data-act="register" data-role="${r}" data-dev="${esc(c.dev)}"${dis(c.role === r)}>${esc(roleName(r))}</button>`).join("");
-    return `<div class="su-tile cam">${img}
-      <div class="row"><b>${esc(c.top ? t("su.c.top") : c.role ? roleName(c.role) : t("su.c.unnamed"))}</b><span class="grow"></span>
-        <button class="iconbtn" type="button" data-act="snap" data-dev="${esc(c.dev)}" title="${esc(t("su.c.refresh"))}" aria-label="${esc(t("su.c.refresh"))}"><i class="ri-refresh-line"></i></button></div>
-      <p class="small mute">${esc(c.product)} · ${esc(t("su.b.port", { port: c.port }))}</p>
-      <div class="row">${roles}</div></div>`;
+  const html = !sc ? "" : CAM_SLOTS.map((slot) => {
+    if (slot === "main") {
+      const top = cams.find((c) => c.top);
+      return `<div class="su-tile cam">${camPic(top && top.dev)}
+        <div class="row"><b>${esc(t("su.c.main"))}</b><span class="grow"></span>${top ? `<span class="chip pass">${esc(t("su.c.auto"))}</span>` : ""}</div>
+        <p class="small ${top ? "mute" : "warn"}">${esc(top ? top.product : t("su.c.nomain"))}</p></div>`;
+    }
+    const cam = cams.find((c) => c.role === slot), ok = roleState(slot) === "ok" && cam;
+    return `<div class="su-tile cam${st.pick === slot ? " picking" : ""}">${camPic(ok ? cam.dev : null)}
+      <div class="row"><b>${esc(t(slot === "cam_right_wrist" ? "su.c.right" : "su.c.left"))}</b><span class="grow"></span>
+        ${ok ? `<button class="iconbtn" type="button" data-act="snap" data-dev="${esc(cam.dev)}" title="${esc(t("su.c.refresh"))}" aria-label="${esc(t("su.c.refresh"))}"><i class="ri-refresh-line"></i></button>` : ""}</div>
+      <div class="row"><span class="small mute grow">${esc(ok ? cam.product : t("su.c.notset"))}</span>
+        <button class="btn" type="button" data-act="pick" data-role="${slot}"${dis()}>${esc(t(ok ? "su.c.change" : "su.c.choose"))}</button></div></div>`;
   }).join("");
   put("su-cam-list", html);
-  const ok = ["cam_right_wrist", "cam_left_wrist"].filter((r) => roleState(r) === "ok").length;
-  const top = cams.some((c) => c.top);
-  chip("su-cams-st", ok === 2 && top, ok === 2 && top ? t("su.st.ok") : t("su.st.of", { n: ok + (top ? 1 : 0), of: 3 }));
+  const others = cams.filter((c) => !c.top);
+  $("su-pick").hidden = !st.pick;
+  put("su-pick", !st.pick ? "" : `<div class="row"><b>${esc(t("su.c.pick", { slot: t(st.pick === "cam_right_wrist" ? "su.c.right" : "su.c.left") }))}</b>
+      <span class="grow"></span><button class="btn" type="button" data-act="pick_close">${esc(t("su.c.later"))}</button></div>
+    <div class="su-grid cams">${others.length ? others.map((c) => `<button type="button" class="su-pickcam" data-act="register" data-role="${st.pick}" data-dev="${esc(c.dev)}"${dis()}>
+      ${camPic(c.dev)}<span class="small">${esc(c.role ? t(c.role === "cam_right_wrist" ? "su.c.right" : "su.c.left") : c.product)} · ${esc(t("su.b.port", { port: c.port }))}</span></button>`).join("")
+      : `<p class="small mute">${esc(t("su.c.none"))}</p>`}</div>`);
+  const ok = ["cam_right_wrist", "cam_left_wrist"].filter((r) => roleState(r) === "ok").length + (cams.some((c) => c.top) ? 1 : 0);
+  chip("su-cams-st", ok === 3, ok === 3 ? t("su.st.ok") : t("su.st.of", { n: ok, of: 3 }));
 }
 
 function renderLidarDev() {
@@ -354,6 +356,13 @@ function renderLidarDev() {
       ${d.role === "lidar" ? `<span class="chip pass">${esc(t("su.named"))}</span>` : `<button class="btn primary" type="button" data-act="register" data-role="lidar" data-dev="${esc(d.dev)}"${dis()}>${esc(t("su.name.it"))}</button>`}
     </div>`).join("");
   put("su-lidar-dev", html);
+  const s = st.server, rob = st.robot || {};
+  const on = !!(s && s.guard && s.guard.on) && (!s || s.backend !== "ros" || rob.obstacle_stop !== false);
+  $("su-obst").checked = on;
+  $("su-obst").disabled = !isOperator();
+  $("su-obst-l").textContent = t(on ? "su.l.onshort" : "su.l.offshort");
+  $("su-obst-t").textContent = t(on ? "su.l.on" : "su.l.off");
+  $("su-obst-t").className = "small " + (on ? "mute" : "warn");
 }
 
 /* A calibration file counts only if it was made on or after the day this arm was named:
@@ -371,12 +380,13 @@ function renderCalib() {
   const s = S(), c = s.calib;
   const roles = ARM_ROLES.filter((r) => r.endsWith("follower") || roleState(r) === "ok");
   const html = roles.map((r) => {
-    const named = roleState(r) === "ok", f = fresh(r);
+    const p = part(r), f = fresh(r), six = p.have.length === 6;
     const old = c.files[r] && !f;
-    const when = f ? t("su.cal.done", { date: new Date(f.t * 1000).toLocaleDateString() }) : old ? t("su.cal.old") : t("su.cal.never");
-    return `<div class="su-item"><i class="su-dot ${f && named ? "ok" : named ? "warn" : ""}"></i>
-      <div class="grow"><b>${esc(roleName(r))}</b><span class="small mute">${esc(named ? when : t("su.cal.namefirst"))}</span></div>
-      <button class="btn" type="button" data-act="calibrate" data-role="${r}"${dis(!named || c.running)}><i class="ri-ruler-2-line"></i><span>${esc(t(f ? "su.cal.again" : "su.cal.go"))}</span></button></div>`;
+    const when = !p.named ? t("su.cal.namefirst") : !six ? t("su.cal.six") : f ? t("su.cal.done", { date: new Date(f.t * 1000).toLocaleDateString() })
+      : old ? t("su.cal.old") : t("su.cal.never");
+    return `<div class="su-item"><i class="su-dot ${f && p.named ? "ok" : p.named && six ? "warn" : ""}"></i>
+      <div class="grow"><b>${esc(roleName(r))}</b><span class="small mute">${esc(when)}</span></div>
+      <button class="btn" type="button" data-act="calibrate" data-role="${r}"${dis(!p.named || !six || c.running)}><i class="ri-ruler-2-line"></i><span>${esc(t(f ? "su.cal.again" : "su.cal.start"))}</span></button></div>`;
   }).join("");
   put("su-calib-list", html);
   const run = c.running && c.role;
@@ -384,38 +394,25 @@ function renderCalib() {
   if (run) {
     const two = (c.lines || []).some((l) => /entire range|Recording positions/i.test(l));
     for (const li of $("su-calrun").querySelectorAll("li")) li.className = li.dataset.c === (two ? "2" : "1") ? "on" : two && li.dataset.c === "1" ? "done" : "";
-    $("su-cal-next-t").textContent = t(two ? "su.cal.finish" : "su.cal.next");
+    $("su-cal-next-t").textContent = t(two ? "su.cal.save" : "su.cal.ready");
     $("su-cal-out").textContent = (c.lines || []).slice(-6).join("\n");
   }
-  const done = ["right_follower", "left_follower"].filter((r) => fresh(r) && roleState(r) === "ok").length;
+  const done = ["right_follower", "left_follower"].filter((r) => fresh(r) && part(r).named).length;
   chip("su-calib-st", done === 2, done === 2 ? t("su.st.ok") : t("su.st.of", { n: done, of: 2 }));
 }
 
-function renderBusy() {
-  const b = S() && S().busy;
-  $("su-busy").hidden = !b;
-  if (!b) return;
-  const what = b.cmd === "find_arm" ? t("su.busy.arm", { role: roleName(b.what) })
-    : b.cmd === "find_wheel" ? t("su.busy.wheel", { pos: posName(b.what) })
-    : b.cmd === "scan" ? t("su.scanning") : t("su.busy.work");
-  $("su-busy-t").textContent = what;
-  const left = Math.max(0, Math.round(b.until - serverNow()));
-  $("su-busy-s").textContent = b.cmd.startsWith("find") ? `${left} s` : "";
-}
-
 function renderNav() {
-  const ids = { boards: "su-boards-st", arms: "su-arms-st", wheels: "su-wheels-st", cams: "su-cams-st", lidar: "ls-st", calib: "su-calib-st" };
+  const ids = { parts: "su-parts-st", cams: "su-cams-st", lidar: "ls-st", calib: "su-calib-st" };
   for (const a of $("su-nav").querySelectorAll("a")) a.dataset.st = $(ids[a.dataset.k]).dataset.st || "";
 }
 
 function renderSetup() {
   if (!isEngineer() || !S()) return;
-  renderBusy(); renderBoards(); renderArms(); renderWheels(); renderCams(); renderLidarDev(); renderLidar(); renderCalib(); renderNav();
+  renderCfg(); renderParts(); renderCams(); renderLidarDev(); renderLidar(); renderCalib(); renderNav();
   $("su-scan").disabled = blocked();
   $("su-forget").disabled = blocked();
 }
 function renderAll() { renderTop(); renderLock(); renderSetup(); }
-setInterval(() => { if (S() && S().busy) renderBusy(); }, 500);
 
 // ------------------------------------------------------------- lidar setup
 // Two snapshots (clear, box in front) -> front angle + the robot's own parts -> lidar.env, obstacle stop on.

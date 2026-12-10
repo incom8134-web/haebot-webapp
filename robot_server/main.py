@@ -38,7 +38,7 @@ OPERATOR_ACTIONS = {"obstacle_stop", "base", "teleop", "arm", "skill", "voice", 
 # cameras, lidar, calibration), servo tester, check wizard, guard distance
 ENGINEER_ACTIONS = {"servo", "wizard", "wizard_decide", "studio", "guard_profile", "lidar_setup", "setup"}
 SETUP_MOVES = ("spin", "jog", "calibrate")          # Robot setup commands that move a wheel or an arm
-SETUP_WRITES = ("setid", "fix_wheels", "forget")    # ... that change motor IDs or remove registrations
+SETUP_WRITES = ("forget",)                          # ... that remove registrations
 CONFIRMS = ("system:shutdown", "system:reboot", "arm:release", "servo:setid", "servo:torque_off", "setup:move", "setup:write")
 
 
@@ -399,7 +399,7 @@ def create_app(cfg: Config | None = None, base=None, robot: Robot | None = None)
         elif t == "wizard_decide":
             starting = False
         elif t == "setup":  # scanning, listening and naming never move anything
-            starting = msg.get("cmd") in SETUP_MOVES + SETUP_WRITES
+            starting = msg.get("cmd") in SETUP_MOVES + SETUP_WRITES + ("cfg_start",)   # cfg_start writes motor IDs
         if ctrl.estop and starting and t != "system":
             await send(cid, {"t": "note", "ok": False, "msg": "E-STOP is on.", "about": t})
             return
