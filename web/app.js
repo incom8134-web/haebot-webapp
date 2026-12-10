@@ -184,7 +184,6 @@ const endTurn = setupStick($("stick-turn"), input.turn, true);
 function setTalk(on) {
   if (on === input.talking) return;
   input.talking = on;
-  $("talk").classList.toggle("on", on);
   send({ t: "talk", on });
 }
 
@@ -248,10 +247,6 @@ $("theme-btn").addEventListener("click", () => toggleTheme());
 window.addEventListener("kiro-theme", () => { readColors(); themeIcon($("theme-btn")); drawMap(); });
 themeIcon($("theme-btn"));
 
-const talk = $("talk");
-talk.addEventListener("pointerdown", (e) => { if (!isOperator()) return; talk.setPointerCapture(e.pointerId); setTalk(true); e.preventDefault(); });
-for (const n of ["pointerup", "pointercancel", "lostpointercapture"]) talk.addEventListener(n, () => setTalk(false));
-talk.addEventListener("contextmenu", (e) => e.preventDefault());
 
 $("base-btn").addEventListener("click", () => send({ t: "base", on: !jobRunning("base") }));   // guard distance: set in the Studio
 /* Obstacle stop: always clickable. Without control, the page takes control first (asking if someone else
@@ -275,6 +270,10 @@ $("guard-sw").addEventListener("change", () => {
   send({ t: "guard", on });
 });
 // Speech language: the operator's choice (remembered in this browser), not the page language
+const VOICE_SAY = {
+  en: ["go forward", "go back", "go left", "go right", "turn left", "turn right", "stop"],
+  ko: ["앞으로 가", "뒤로 가", "왼쪽으로 가", "오른쪽으로 가", "좌회전", "우회전", "멈춰"],
+};
 let voiceLang = (() => { try { return localStorage.getItem("kiro-voice-lang"); } catch (e) { return null; } })() || (LANG === "en" ? "en" : "ko");
 // Step per command: "big" 0.5 m / 90 degrees, or "test" 0.2 m / 45 degrees as the voice test form asks
 let voiceStep = (() => { try { return localStorage.getItem("kiro-voice-step"); } catch (e) { return null; } })() || "big";
@@ -789,7 +788,9 @@ function renderRobot() {
   }
   $("voice-st").className = "st" + (vOn ? " live" : "");
   $("voice-on").hidden = !vOn;
-  $("talk").disabled = !me || !vOn;
+  // The phrases the voice program knows (old voice_cmd.py PHRASES): a single direction word alone does not move
+  const say = (VOICE_SAY[voiceLang] || VOICE_SAY.ko).map((w) => `<span${w === VOICE_SAY[voiceLang][VOICE_SAY[voiceLang].length - 1] ? ' class="stop"' : ""}>${esc(w)}</span>`).join("");
+  if ($("voice-say").dataset.html !== say) { $("voice-say").innerHTML = say; $("voice-say").dataset.html = say; }
   $("voice-text").textContent = (r.voice && r.voice.text) || "-";
   // The voice node's own record, newest first: what it heard (with confidence) and what it did, with the time
   const vlog = ((r.voice && r.voice.log) || []).slice().reverse();
@@ -888,7 +889,7 @@ function renderRobot() {
   }
   $("health").innerHTML = rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join("");
 
-  for (const el of document.querySelectorAll("[data-op]")) if (!["talk", "wave-btn"].includes(el.id)) el.disabled = !me;
+  for (const el of document.querySelectorAll("[data-op]")) if (el.id !== "wave-btn") el.disabled = !me;
 
   tabDot("drive", baseOn, !$("base-err").hidden);
   tabDot("arms", anyArm || running || leader.on, !$("arms-err").hidden || !$("skill-tail").hidden);

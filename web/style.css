@@ -838,6 +838,13 @@ img.su-snap.empty { visibility: hidden; }
 .su-measure summary { cursor: pointer; font-size: 13px; font-weight: 600; }
 .su-measure[open] summary { margin-bottom: 8px; }
 
+/* Voice: one big tap-to-talk button, then the phrases to say */
+#voice-btn.talk { margin-top: 10px; }
+.vsay-t { margin: 10px 0 6px; }
+.vsay { display: flex; flex-wrap: wrap; gap: 6px; }
+.vsay span { padding: 7px 12px; border-radius: 999px; background: var(--raise-2); font-size: 14px; font-weight: 600; color: var(--ink); }
+.vsay span.stop { background: var(--warn-soft); color: var(--warn); }
+
 .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 20; max-width: min(92vw, 520px); margin: 0; padding: 10px 16px;
   border-radius: var(--r-sm); background: var(--ink); color: var(--bg); font-size: 13px; font-weight: 500; box-shadow: 0 8px 24px rgba(0, 0, 0, .25); }
 .toast.err { background: var(--warn); color: #fff; }
