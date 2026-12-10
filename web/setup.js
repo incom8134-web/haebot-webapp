@@ -6,7 +6,7 @@
  * standard IDs, arms and wheels are found by turning them by hand, the wrist cameras are told apart by
  * their picture, then the lidar and the arms are set up. The server does the work (robot_server/setup.py);
  * this page only shows its "setup" values and sends {t: "setup", cmd}. Locked until this page is the
- * operator (same sign-in as Data & Training). Anything that moves or writes asks first.
+ * operator (same sign-in as Training). Anything that moves or writes asks first.
  */
 const $ = (id) => document.getElementById(id);
 const esc = (s) => Kiro.esc(s);

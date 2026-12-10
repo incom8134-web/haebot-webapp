@@ -1,4 +1,4 @@
-"""Data & Training (the Studio page): record, train and files stay; the engineer panels and lidar setup do not."""
+"""Training (the Studio page): record, train and files stay; the engineer panels and lidar setup do not."""
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]

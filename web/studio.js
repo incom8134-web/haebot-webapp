@@ -1,6 +1,6 @@
 "use strict";
 /*
- * HAEBOT Data & Training (the Studio page) - browser side.
+ * HAEBOT Training (the Studio page) - browser side.
  *
  * Locked until this page is the operator. The same sign-in opens Studio (no second PIN). Only then does the server
  * send Studio data ("studio" messages: datasets, recording, cameras) and accept

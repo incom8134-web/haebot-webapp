@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#12071f">
-<title>HAEBOT · Data &amp; Training</title>
+<title>HAEBOT · Training</title>
 <link rel="icon" href="haebot-mark.svg" type="image/svg+xml">
 <script src="theme.js"></script>
 <link rel="stylesheet" href="vendor/remixicon/remixicon.min.css">
@@ -23,7 +23,7 @@
   <nav class="route-rail" data-i18n-aria="ui.navigation" aria-label="Navigation">
     <a href="./"><i aria-hidden="true" class="drive-mark"></i><span data-i18n="dash.control">Control</span></a>
     <a href="dashboard.html"><i aria-hidden="true" class="ri-dashboard-3-line"></i><span data-i18n="dash.open">Dashboard</span></a>
-    <a href="studio.html" aria-current="page"><i aria-hidden="true" class="ri-database-2-line"></i><span data-i18n="studio.name">Data &amp; Training</span></a>
+    <a href="studio.html" aria-current="page"><i aria-hidden="true" class="ri-database-2-line"></i><span data-i18n="studio.name">Training</span></a>
     <a href="setup.html"><i aria-hidden="true" class="ri-tools-line"></i><span data-i18n="su.name">Robot setup</span></a>
     <a href="battery.html"><i aria-hidden="true" class="ri-battery-line"></i><span data-i18n="bat.k">Battery</span></a>
   </nav>
@@ -63,11 +63,11 @@
   <!-- LOCKED: nothing of the Studio is sent to this page until the engineer PIN unlocks it -->
   <section id="lock" class="lockcard" hidden>
     <span class="lockicon" aria-hidden="true"><i class="ri-lock-2-line"></i></span>
-    <h1 data-i18n="studio.locked">Data &amp; Training is locked</h1>
-    <p class="mute" data-i18n="studio.lockwhat">Sign in, then take control. The same PIN opens Data &amp; Training.</p>
+    <h1 data-i18n="studio.locked">Training is locked</h1>
+    <p class="mute" data-i18n="studio.lockwhat">Sign in, then take control. The same PIN opens Training.</p>
     <form id="unlock" autocomplete="off">
       <p id="lock-other" class="small note err" hidden></p>
-      <button id="unlock-btn" class="btn primary big wide" type="submit"><i class="ri-lock-unlock-line"></i><span data-i18n="studio.unlock">Unlock Data &amp; Training</span></button>
+      <button id="unlock-btn" class="btn primary big wide" type="submit"><i class="ri-lock-unlock-line"></i><span data-i18n="studio.unlock">Unlock Training</span></button>
     </form>
     <p id="lock-hint" class="small mute"></p>
     <div id="lock-op" class="row" hidden><span class="grow small mute" data-i18n="studio.youop">You have control of the robot.</span>
@@ -77,7 +77,7 @@
   <!-- UNLOCKED -->
   <div id="studio" hidden>
     <div class="shead">
-      <div class="grow"><h1><span data-i18n="studio.name">Data &amp; Training</span></h1>
+      <div class="grow"><h1><span data-i18n="studio.name">Training</span></h1>
         <p class="mute small" data-i18n="studio.sub">Record a demonstration, then train a skill.</p></div>
       <span class="chip pass"><i class="ri-lock-unlock-line"></i> <span data-i18n="studio.unlocked">Unlocked</span></span>
       <button id="lock-btn" class="btn" type="button"><i class="ri-lock-line"></i><span data-i18n="eng.lock">Lock</span></button>
