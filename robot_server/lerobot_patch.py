@@ -137,3 +137,34 @@ def apply_timing(every: float = 3.0) -> None:
     SerialMotorsBus.sync_read = timed("motors read", SerialMotorsBus.sync_read)
     SerialMotorsBus.sync_write = timed("motors write", SerialMotorsBus.sync_write)
     SyncInferenceEngine.get_action = timed("policy", SyncInferenceEngine.get_action)
+
+
+def apply_fake_cams(spec: str) -> list[str]:
+    """Cameras the model was trained with that are not plugged in get a black picture, so a model can run
+    without them (the user's choice, 10 Dec 2026: the new robot has no hand cameras yet). spec is
+    "key:HxW,key:HxW". The model sees nothing through those cameras; it is for trying a model, not for good runs."""
+    import numpy as np
+    from lerobot.robots.so_follower.so_follower import SOFollower
+
+    fake = {}
+    for part in filter(None, (spec or "").split(",")):
+        key, _, size = part.partition(":")
+        h, _, w = size.partition("x")
+        fake[key.strip()] = (int(h or 480), int(w or 640), 3)
+    if not fake:
+        return []
+    cams_ft = SOFollower._cameras_ft.fget
+    get_obs = SOFollower.get_observation
+
+    def _cameras_ft(self):
+        return {**cams_ft(self), **fake}
+
+    def get_observation(self):
+        obs = get_obs(self)
+        for k, shape in fake.items():
+            obs.setdefault(k, np.zeros(shape, dtype=np.uint8))
+        return obs
+
+    SOFollower._cameras_ft = property(_cameras_ft)
+    SOFollower.get_observation = get_observation
+    return sorted(fake)

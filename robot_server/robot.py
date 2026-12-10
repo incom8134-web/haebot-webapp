@@ -640,6 +640,8 @@ class Robot:
         if missing:
             return False, "Not connected: right follower"
         cams = m["cams"] or ["top", "right_wrist"]
+        fake, cams_json = self._fake_cams(cams)   # cameras that are not plugged in: the model gets a black picture
+        cams = [c for c in cams if c not in fake]
         stuck = self._cams_let_go(cams)
         if stuck:  # the preview still holds the device: the rollout would fail with "device busy"
             self._cams_resume(cams)
@@ -652,11 +654,34 @@ class Robot:
         # If that shortcut cannot load, rollout_runner falls back to stock lerobot-rollout.
         env = {**self._venv_env(), "ROLLOUT_PY": str(HERE / "rollout_runner.py"),
                "KIRO_POLICY_CAMS": ",".join(cams)}
+        if fake:
+            env.update(KIRO_FAKE_CAMS=",".join(f"{k}:{h}x{w}" for k, (h, w) in fake.items()), SO101_CAMERAS=str(cams_json))
         ok, msg = self._start("skill", JobSpec(cmd, uses, cwd=str(self.so101) if not self.mock else None,
                                                env=env, label=f"skill {name}", stop_wait=8.0), who)
         if not ok:
             self._cams_resume(cams)
         return ok, msg
+
+    def _fake_cams(self, keys: list[str]) -> tuple[dict, Path | None]:
+        """Cameras a model needs that are not plugged in: {key: (height, width)}, and a copy of the old
+        cameras.json with them switched off (run_policy.sh refuses a camera that is missing)."""
+        info = {c["key"]: c for c in self.cam_info}
+        fake = {k: (int(info.get(k, {}).get("height") or 480), int(info.get(k, {}).get("width") or 640))
+                for k in keys if not info.get(k, {}).get("present")}
+        if not fake or self.mock:
+            return fake, None
+        src = self.so101 / "config" / "cameras.json"
+        try:
+            data = json.loads(src.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}, None      # cannot switch them off: let run_policy.sh say which camera is missing
+        for c in data.get("cameras", []):
+            if c.get("key") in fake:
+                c["enabled"] = False
+        out = Path("~/.cache/kiro-webapp/cameras_skill.json").expanduser()
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        return fake, out
 
     def _cams_let_go(self, keys: list[str]) -> str | None:
         """Close the preview for these cameras so a skill can open them. A key whose device is still open."""
