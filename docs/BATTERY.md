@@ -33,8 +33,16 @@ The board needs 4–9 V on its 5 V pin. On the Jetson 40-pin header:
 | SCL | 5 |
 | SDA | 3 |
 
-Pins 3 and 5 are usually `/dev/i2c-7`. The address jumpers are 69 (default,
-0x45), 68 (0x44) or 65 (0x41).
+Pins 3 and 5 are `/dev/i2c-7` on this Jetson. The address jumpers are 69 (default,
+0x45), 68 (0x44) or 65 (0x41). The reader tries the configured address first,
+then the other two, so a moved jumper needs no setting. The red light on the
+board shows it has power.
+
+Check by hand (read only, nothing moves). The board shows up as `45` (or `44`, `41`):
+
+```bash
+i2cdetect -y -r 7
+```
 
 ## What the page estimates
 
@@ -76,11 +84,13 @@ KIRO_BATT_SHUNT_OHM=0.0002     # leave this on the Matek board
 KIRO_BATT_MAX_A=204.8
 ```
 
-The reader uses `smbus2`. If that package is missing, or no INA228 answers,
-the page says **Not connected** and the header percent stays unknown.
+The reader uses `smbus2` (in `requirements.txt`). If that package is missing, or
+no INA228 answers, the page says **Not connected**, gives the reason under the
+gauge, and the header percent stays unknown. It tries again every second, so it
+goes live by itself once the board answers.
 
 ```bash
-.venv/bin/pip install smbus2
+.venv/bin/pip install -r requirements.txt
 ```
 
 The process also needs permission to open the I2C device. On the Jetson that
@@ -95,7 +105,18 @@ Log out and back in after that. The server does not run `sudo`.
 ## API
 
 `GET /api/battery` needs the same login cookie as the other APIs. `source` is
-`ina228`, `mock` or `unavailable`.
+`ina228`, `mock` or `unavailable`. While unavailable, `problem` says why:
+
+| `problem` | Meaning |
+|---|---|
+| `starting` | First read not done yet |
+| `no_smbus2` | The `smbus2` package is missing |
+| `no_bus` | `/dev/i2c-<bus>` does not exist |
+| `no_permission` | The server user is not in the `i2c` group |
+| `no_answer` | Nothing answers at 0x45, 0x44 or 0x41: power or wiring |
+| `not_ina228` | Something answers, but it is not an INA228 |
+
+`i2c_bus` and `i2c_addr` are the bus and the address in use.
 
 The header on every page still receives only `{percent, charging, health, source}`
 inside the robot snapshot. `health` there is the word good, fair, poor or
