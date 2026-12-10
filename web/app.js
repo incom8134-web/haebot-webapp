@@ -61,7 +61,11 @@ function connect() {
       dropInputs(); render();
     },
     onMessage(m) {
-      if (m.t === "state") { state.server = m; render(); }
+      if (m.t === "state") {
+        state.server = m;
+        if (pendingGuard !== null && m.you.role === "operator") { send({ t: "guard", on: pendingGuard }); pendingGuard = null; }
+        render();
+      }
       else if (m.t === "robot") { state.robot = m; renderRobot(); }
       else if (m.t === "scan") { m.at = performance.now(); state.scan = m; }
       else if (m.t === "pong") { state.rtt = performance.now() - m.ts; renderLink(); }
@@ -250,9 +254,25 @@ for (const n of ["pointerup", "pointercancel", "lostpointercapture"]) talk.addEv
 talk.addEventListener("contextmenu", (e) => e.preventDefault());
 
 $("base-btn").addEventListener("click", () => send({ t: "base", on: !jobRunning("base") }));   // guard distance: set in the Studio
+/* Obstacle stop: always clickable. Without control, the page takes control first (asking if someone else
+   has it), then sends the switch: before, the switch was greyed out whenever another tab had control. */
+let pendingGuard = null;
 $("guard-sw").addEventListener("change", () => {
-  if (!$("guard-sw").checked && !confirm(t("guard.confirm.off"))) { $("guard-sw").checked = true; return; }
-  send({ t: "guard", on: $("guard-sw").checked });
+  const on = $("guard-sw").checked;
+  $("guard-sw").checked = !on;                     // the server's answer sets it
+  if (!on && !confirm(t("guard.confirm.off"))) return;
+  const s = state.server;
+  if (s && s.you.role !== "operator") {
+    let force = false;
+    if (s.operator) {
+      force = confirm(t("takeover", { name: s.operator.name }));
+      if (!force) return;
+    }
+    pendingGuard = on;
+    send({ t: "take", force });
+    return;
+  }
+  send({ t: "guard", on });
 });
 // Speech language: the operator's choice (remembered in this browser), not the page language
 let voiceLang = (() => { try { return localStorage.getItem("kiro-voice-lang"); } catch (e) { return null; } })() || (LANG === "en" ? "en" : "ko");
