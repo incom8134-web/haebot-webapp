@@ -200,8 +200,11 @@
       <!-- VOICE -->
       <section class="panel" id="panel-voice" role="tabpanel" aria-labelledby="tab-voice" data-panel="voice">
         <div class="card">
-          <div class="row head"><h3><span data-i18n="sec.voice">Voice</span></h3><span id="voice-st" class="st"></span><span class="grow"></span>
-            <button id="voice-btn" class="btn" type="button" data-op><i class="ri-play-fill"></i><span></span></button></div>
+          <div class="row head"><h3><span data-i18n="sec.voice">Voice</span></h3><span id="voice-st" class="st"></span></div>
+          <!-- Tap once, speak; it keeps listening until tapped again. The phrases it knows are always shown. -->
+          <button id="voice-btn" class="btn talk" type="button" data-op><i class="ri-mic-fill"></i><span></span></button>
+          <p class="small mute vsay-t" data-i18n="voice.say">Say one of these. The robot drives slowly until you say stop.</p>
+          <div id="voice-say" class="vsay"></div>
           <div class="row voice-lang"><span class="small mute" data-i18n="voice.lang">Speech language</span><span class="grow"></span>
             <div class="row seg" id="voice-langs"><button class="btn" type="button" data-vlang="ko">한국어</button><button class="btn" type="button" data-vlang="en">English</button></div></div>
           <div class="row voice-lang"><span class="small mute" data-i18n="voice.step">Step per command</span><span class="grow"></span>
@@ -216,8 +219,6 @@
           <div id="voice-nobase" class="row" hidden><p class="small note err grow" data-i18n="voice.nobase">The wheels are off: voice is heard, but the robot cannot move.</p>
             <button id="voice-base" class="btn" type="button" data-op><i class="ri-play-fill"></i><span data-i18n="voice.startbase">Start wheels</span></button></div>
           <div id="voice-on" hidden>
-            <p class="small mute" data-i18n="voice.howto">Say "forward", "back", "left", "right", "turn left", "turn right". Say "stop" to stop.</p>
-            <button id="talk" class="btn talk" type="button" hidden><i class="ri-mic-fill"></i><span data-i18n="voice.talk">Hold to talk</span></button>
             <p class="heard"><span class="mute small" data-i18n="voice.heard">Heard</span> <b id="voice-text">-</b></p>
             <ol id="voice-log" class="vlog" aria-live="polite"></ol>
             <div class="quick" id="quick"></div>
