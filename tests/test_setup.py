@@ -139,3 +139,11 @@ def test_server_gates(cfg):
         assert note(op, "setup")["msg"] == "E-STOP is on."
         op.send_json({"t": "setup", "cmd": "scan"})          # looking never moves anything: allowed
         assert note(op, "setup")["ok"]
+
+
+def test_a_skill_camera_that_is_not_plugged_in_gets_a_black_picture(cfg):
+    r = Robot(cfg, MockBase())
+    r.cam_info = [{"key": "top", "present": True, "width": 640, "height": 480},
+                  {"key": "right_wrist", "present": False, "width": 640, "height": 480}]
+    fake, _ = r._fake_cams(["top", "right_wrist"])
+    assert fake == {"right_wrist": (480, 640)}

@@ -27,6 +27,9 @@ def prepare() -> None:
         patch.apply_rollout()
     except Exception as e:  # noqa: BLE001 - stock rollout still plays the model
         print(f"@REC queue skip not applied: {e}", flush=True)
+    import os
+    if os.environ.get("KIRO_FAKE_CAMS"):  # cameras the model wants that are not plugged in: a black picture
+        print("@REC black picture for: " + ", ".join(patch.apply_fake_cams(os.environ["KIRO_FAKE_CAMS"])), flush=True)
     try:
         patch.apply_timing()  # log lines: where each step's time goes
     except Exception as e:  # noqa: BLE001 - timing is only a help

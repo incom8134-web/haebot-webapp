@@ -829,7 +829,7 @@ function renderRobot() {
   const need = m ? (m.cams.length ? m.cams : ["top", "right_wrist"]) : [];
   const lacking = need.filter((k) => !camOk(k));
   const noplay = !!(m && m.playable === false);
-  const blocked = !me || estop || (!demoPick && (!m || noplay || lacking.length > 0));
+  const blocked = !me || estop || (!demoPick && (!m || noplay));   // a missing camera gets a black picture
   const play = $("skill-play");
   play.disabled = running ? !me : blocked;
   play.classList.toggle("on", running);
