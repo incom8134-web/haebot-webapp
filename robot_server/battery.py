@@ -89,8 +89,11 @@ API_FIELDS = (
     "source", "updated_at", "voltage_v", "current_a", "power_w", "energy_wh", "charge_ah",
     "temperature_c", "percent", "charging", "time_remaining_min", "cell_voltage_v", "cells",
     "chemistry", "capacity_ah", "health_pct", "health_estimated", "cycles", "cycles_estimated",
-    "alerts",
+    "alerts", "problem", "i2c_bus", "i2c_addr",
 )
+
+# The Matek board's address jumpers: 69 (default), 68, 65. Tried after the configured one.
+MATEK_ADDRS = (0x45, 0x44, 0x41)
 
 _CHEM_ALIASES = {
     "lipo": "lipo", "li-po": "lipo", "lipolymer": "lipo",
@@ -261,6 +264,20 @@ def parse_addr(text: str) -> int:
         log.warning("battery: address %s is not a 7-bit device address, using 69", value)
         return 69
     return value
+
+
+def problem_code(exc: BaseException) -> str:
+    """Why there is no live reading, as a short code the Battery page turns into words."""
+    text = str(exc)
+    if "smbus2" in text:
+        return "no_smbus2"
+    if isinstance(exc, PermissionError):
+        return "no_permission"
+    if isinstance(exc, FileNotFoundError):
+        return "no_bus"
+    if text.startswith("not an INA228"):
+        return "not_ina228"
+    return "no_answer"
 
 
 def iso_now() -> str:
@@ -668,7 +685,8 @@ class BatteryMonitor:
         self._reader_factory = reader if reader is not None else self._open_reader
         self._ina: Ina228 | None = None
         self._hw: dict | None = None
-        self._logged = False
+        self._problem: str | None = None
+        self._logged: str | None = None
         self._saved_at = 0.0
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -725,6 +743,9 @@ class BatteryMonitor:
             source = "ina228"
         body = self._estimator.public(sample)
         body["source"] = source
+        body["problem"] = (self._problem or "starting") if source == "unavailable" else None
+        body["i2c_bus"] = self.cfg.i2c_bus
+        body["i2c_addr"] = getattr(self._ina, "addr", self.cfg.i2c_addr) if source == "ina228" else self.cfg.i2c_addr
         body["updated_at"] = iso_now()
         self._save(force=False, now=now)
         return body
@@ -740,9 +761,21 @@ class BatteryMonitor:
             log.warning("battery state was not saved: %s", exc)
 
     def _open_reader(self) -> Ina228:
-        ina = Ina228(self.cfg.i2c_bus, self.cfg.i2c_addr, self.cfg.shunt_ohm, self.cfg.max_current_a)
-        ina.open()
-        return ina
+        """The configured address first, then the board's other jumper addresses."""
+        found = None
+        for addr in dict.fromkeys((self.cfg.i2c_addr, *MATEK_ADDRS)):
+            ina = Ina228(self.cfg.i2c_bus, addr, self.cfg.shunt_ohm, self.cfg.max_current_a)
+            try:
+                ina.open()
+                return ina
+            except OSError as exc:
+                ina.close()
+                code = problem_code(exc)
+                if code in ("no_smbus2", "no_permission", "no_bus"):
+                    raise
+                if found is None or code == "not_ina228":
+                    found = exc
+        raise found
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -757,13 +790,18 @@ class BatteryMonitor:
             sample = self._ina.read()
             with self._lock:
                 self._hw = sample
-            self._logged = False
+                self._problem = None
+            if self._logged:
+                log.info("battery monitor found on I2C bus %s at %s", self.cfg.i2c_bus, getattr(self._ina, "addr", "?"))
+            self._logged = None
         except Exception as exc:  # noqa: BLE001 - a missing board must not stop the server
+            code = problem_code(exc)
             with self._lock:
                 self._hw = None
+                self._problem = code
                 if self._ina is not None:
                     self._ina.close()
                     self._ina = None
-            if not self._logged:
-                log.warning("battery monitor unavailable: %s", exc)
-                self._logged = True
+            if self._logged != code:
+                log.warning("battery monitor unavailable (%s) on I2C bus %s: %s", code, self.cfg.i2c_bus, exc)
+                self._logged = code

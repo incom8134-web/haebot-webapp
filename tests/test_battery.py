@@ -39,6 +39,7 @@ from robot_server.battery import (
     ocv_percent,
     ocv_volts,
     parse_addr,
+    problem_code,
     shunt_cal,
 )
 from robot_server.config import Config
@@ -265,6 +266,44 @@ def test_mock_varies_and_a_missing_chip_is_unavailable(tmp_path):
         assert set(empty) == set(API_FIELDS)
     finally:
         bare.close()
+
+
+def test_a_missing_board_says_why_and_the_other_jumper_addresses_are_tried(tmp_path, monkeypatch):
+    assert problem_code(OSError("smbus2 is not installed")) == "no_smbus2"
+    assert problem_code(PermissionError(13, "Permission denied")) == "no_permission"
+    assert problem_code(FileNotFoundError(2, "No such file")) == "no_bus"
+    assert problem_code(OSError("not an INA228 (manufacturer 0x0000, device 0x0000)")) == "not_ina228"
+    assert problem_code(OSError(121, "Remote I/O error")) == "no_answer"
+
+    def silent():
+        raise OSError(121, "Remote I/O error")
+
+    bare = BatteryMonitor(False, state_path=tmp_path / "u.json", reader=silent, config=_cfg())
+    try:
+        bare._poll()
+        body = bare.detail()
+        assert body["source"] == "unavailable"
+        assert body["problem"] == "no_answer"
+        assert body["i2c_bus"] == 7
+        assert body["i2c_addr"] == 0x45
+    finally:
+        bare.close()
+
+    tried = []
+
+    def answer_on_jumper_65(self):
+        tried.append(self.addr)
+        if self.addr != 0x41:
+            raise OSError(121, "Remote I/O error")
+
+    monkeypatch.setattr(Ina228, "open", answer_on_jumper_65)
+    mon = BatteryMonitor(True, state_path=tmp_path / "m.json", config=_cfg())
+    try:
+        assert mon._open_reader().addr == 0x41
+        assert tried == [0x45, 0x44, 0x41]
+        assert mon.detail()["problem"] is None
+    finally:
+        mon.close()
 
 
 def test_saved_cycles_come_back(tmp_path):

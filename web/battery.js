@@ -101,7 +101,8 @@ function renderSource(b) {
   const chip = $("bat-source");
   chip.textContent = t("bat.source." + src);
   chip.className = "chip " + (src === "ina228" ? "pass" : src === "mock" ? "confirm" : "fail");
-  $("bat-sub").textContent = t(src === "ina228" ? "bat.note.live" : src === "mock" ? "bat.note.mock" : "bat.note.none");
+  const why = b && b.problem ? "bat.problem." + b.problem : "bat.note.none";
+  $("bat-sub").textContent = t(src === "ina228" ? "bat.note.live" : src === "mock" ? "bat.note.mock" : why, { bus: b && b.i2c_bus });
   if (b && b.chemistry) {
     $("bat-using").textContent = t("bat.using", {
       chem: t("bat.chem." + b.chemistry), cells: b.cells, ah: b.capacity_ah,
