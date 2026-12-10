@@ -110,3 +110,27 @@ def test_server_gates(cfg):
         op.send_json({"t": "setup", "cmd": "scan"})          # looking never moves anything: allowed
         assert note(op, "setup")["ok"]
         time.sleep(0.1)
+
+
+def test_save_wheels_names_the_board_without_finding_every_wheel(cfg):
+    s = Robot(cfg, MockBase()).setup
+    s.command("scan", {}, "t")
+    wheels = next(b for b in s.scan["boards"] if b["kind"] == "new")
+    s.command("setid", {"dev": wheels["dev"], "id": 9}, "t")      # the pretend board now answers 7-10
+    ok, msg = s.command("fix_wheels", {}, "t")                    # "Save wheels" straight away
+    assert ok, msg
+    assert s.last["data"]["changes"] == 0                          # numbers kept: nobody turned the wheels
+    assert s.scan["roles"]["base"]["state"] == "ok"
+
+
+def test_a_repeated_wheel_id_clears_the_older_find(cfg):
+    s = Robot(cfg, MockBase()).setup
+    s.command("scan", {}, "t")
+    dev = next(b for b in s.scan["boards"] if b["kind"] == "new")["dev"]
+    s.command("setid", {"dev": dev, "id": 9}, "t")                 # the pretend board now answers 7-10
+    answers = iter([{"ok": True, "dev": dev, "id": 9}, {"ok": True, "dev": dev, "id": 9}])
+    s._listen = lambda: next(answers)
+    assert s.command("find_wheel", {"pos": "fl"}, "t")[0]
+    assert s.command("find_wheel", {"pos": "fr"}, "t")[0]         # the same motor again (robot on the floor)
+    assert s.wheels == {"fr": 9}
+    assert s.last["data"]["cleared"] == ["fl"]

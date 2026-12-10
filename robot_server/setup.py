@@ -113,20 +113,26 @@ class RobotSetup:
             got = self._listen()
             if self._board(got["dev"]).get("kind") not in ("wheels", None):
                 raise Refuse("ARM_BOARD")
+            # The newest find wins: a wheel that had this ID before is cleared and found again
+            # (on the floor, turning one mecanum wheel by hand can turn another one too).
+            was = [p for p, i in self.wheels.items() if i == got["id"] and p != pos]
+            for p in was:
+                del self.wheels[p]
             self.wheels[pos] = got["id"]
-            if self.wheels and len({v for v in self.wheels.values()}) < len(self.wheels):
-                self.wheels = {pos: got["id"]}     # the same wheel twice: start the round again
-                raise Refuse("SAME_WHEEL")
-            return True, "", {"pos": pos, "id": got["id"]}
-        if cmd == "fix_wheels":
+            return True, "", {"pos": pos, "id": got["id"], "cleared": was}
+        if cmd == "fix_wheels":   # "Save wheels": standard numbers if all four were found, then the board's name
             dev = self._wheel_board()
-            try:
-                plan = sl.wheel_plan(self.wheels)
-            except ValueError as e:
-                raise Refuse("WHEELS_TODO") from e
+            if self._board(dev).get("issues"):
+                raise Refuse("WHEEL_MOTORS")          # the wheel program stops at once if a wheel motor does not answer
+            plan = []
+            if len(self.wheels) == len(sl.WHEELS):
+                try:
+                    plan = sl.wheel_plan(self.wheels)
+                except ValueError as e:
+                    raise Refuse("SAME_WHEEL") from e
             if plan:
                 self._tool("renumber", dev, ",".join(f"{a}:{b}" for a, b in plan))
-            self.wheels = dict(sl.WHEELS)
+                self.wheels = dict(sl.WHEELS)
             self._register("base", dev)
             return True, "", {"changes": len(plan) // 2}
         if cmd == "register":
