@@ -98,7 +98,8 @@ function announce() {
   const d = L.data || {};
   const say = {
     find_arm: () => t("su.n.arm", { role: roleName(d.role) }),
-    find_wheel: () => t("su.n.wheel", { pos: posName(d.pos), id: d.id }),
+    find_wheel: () => t("su.n.wheel", { pos: posName(d.pos), id: d.id }) +
+      ((d.cleared || []).length ? " · " + t("su.n.cleared", { pos: d.cleared.map(posName).join(", ") }) : ""),
     fix_wheels: () => t("su.n.wheels"),
     register: () => t("su.n.named", { role: roleName(d.role) }),
     setid: () => t("su.n.setid", { old: d.old, id: d.new }),
@@ -195,7 +196,11 @@ $("setup").addEventListener("click", (e) => {
   else if (d.act === "jog") act("jog", { role: d.role }, t("su.ask.jog", { role: roleName(d.role) }));
   else if (d.act === "find_wheel") act("find_wheel", { pos: d.pos });
   else if (d.act === "spin") act("spin", { pos: d.pos }, t("su.ask.spin", { pos: posName(d.pos) }));
-  else if (d.act === "fix_wheels") act("fix_wheels", {}, t("su.ask.wheels"));
+  else if (d.act === "fix_wheels") {
+    const f = S().wheels || {}, all = WHEEL_POS.every((p) => f[p] != null);
+    const change = all && WHEEL_POS.some((p) => f[p] !== S().standard[p]);
+    act("fix_wheels", {}, t(change ? "su.ask.wheels" : "su.ask.wheelsname"));
+  }
   else if (d.act === "register") act("register", { role: d.role, dev: d.dev });
   else if (d.act === "setid") {
     const sel = b.parentElement.querySelector("select");
@@ -310,9 +315,11 @@ function renderWheels() {
   const all = WHEEL_POS.every((p) => found[p] != null);
   const standard = all && WHEEL_POS.every((p) => found[p] === s.standard[p]);
   const baseOk = roleState("base") === "ok";
-  const foot = !wb || isNew ? "" : all && (!standard || !baseOk)
-    ? `<button class="btn primary" type="button" data-act="fix_wheels"${dis()}><i class="ri-check-line"></i><span>${esc(t(standard ? "su.w.save" : "su.w.fix"))}</span></button>`
-    : !all ? `<span class="small mute">${esc(t("su.w.left", { n: WHEEL_POS.filter((p) => found[p] == null).length }))}</span>` : "";
+  // One button: Save wheels. With all four found it also gives them the standard numbers.
+  const note = all && !standard ? t("su.w.renumber") : !all ? t("su.w.keep") : "";
+  const foot = !wb || isNew || wb.kind !== "wheels" || (baseOk && (!all || standard)) ? ""
+    : `<button class="btn primary" type="button" data-act="fix_wheels"${dis()}><i class="ri-save-3-line"></i><span>${esc(t("su.w.save"))}</span></button>
+       <span class="small mute">${esc(note)}</span>`;
   put("su-wheel-foot", foot);
   const ready = baseOk && wb && wb.kind === "wheels" && !issueText(wb);
   chip("su-wheels-st", ready, ready ? t("su.st.ok") : t("su.st.todo"));
