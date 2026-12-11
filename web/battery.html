@@ -63,46 +63,16 @@
       <h2 data-i18n="ui.charge">State of charge</h2>
       <p class="small mute" id="bat-sub"></p>
       <span class="chip" id="bat-source"></span>
+      <p class="small mute" id="bat-using"></p>
     </div>
   </section>
 
   <div class="tiles bat-tiles" id="bat-tiles"></div>
 
   <section class="chart-card">
-    <div class="dhead"><span data-i18n="bat.chart">Voltage and current</span><span class="mute" data-i18n="bat.chart.window">Last 5 minutes</span></div>
+    <div class="dhead"><span data-i18n="bat.chart">Battery voltage</span><span class="mute" data-i18n="bat.chart.window">Last 5 minutes</span></div>
     <div class="chart-box tall"><canvas id="ch-batt"></canvas></div>
   </section>
-
-  <section class="dsec">
-    <h2 data-i18n="bat.alerts">Alerts</h2>
-    <ul class="alerts" id="bat-alerts"></ul>
-  </section>
-
-  <details class="dsec info-fold" id="battery-usage" data-remember>
-    <summary data-i18n="ui.battMore">Capacity, usage and estimates</summary>
-    <div class="tiles" id="usage-tiles"></div>
-  </details>
-  <details class="dsec fold-setup" id="bat-setup">
-    <summary><span data-i18n="bat.setup">Setup</span></summary>
-    <p data-i18n="bat.setup.lead">The Matek board is a TI INA228. It measures voltage, current, power, energy, charge and the chip temperature. It does not measure percent, health or cycles. This page estimates those three.</p>
-    <p data-i18n="bat.setup.wire">Wire the board to the Jetson 40-pin header.</p>
-    <table class="kv dtable">
-      <tr><th data-i18n="bat.pin.5v">5 V</th><td data-i18n="bat.pin.5v.where">Jetson pin 2 or pin 4. The board needs 4-9 V.</td></tr>
-      <tr><th data-i18n="bat.pin.gnd">Ground</th><td data-i18n="bat.pin.gnd.where">Jetson pin 6.</td></tr>
-      <tr><th data-i18n="bat.pin.scl">SCL</th><td data-i18n="bat.pin.scl.where">Jetson pin 5 (I2C clock).</td></tr>
-      <tr><th data-i18n="bat.pin.sda">SDA</th><td data-i18n="bat.pin.sda.where">Jetson pin 3 (I2C data).</td></tr>
-    </table>
-    <p data-i18n="bat.setup.addr">The address jumpers select 69 (the default), 68 or 65. Pins 3 and 5 are usually bus /dev/i2c-7. If the board is on another bus, set KIRO_BATT_I2C_BUS.</p>
-    <p data-i18n="bat.setup.env">Set these before starting the server. Chemistry is lipo, li-ion or lifepo4. The pack numbers are an example, not a measurement of this robot. KIRO_BATT_CYCLE_LIFE is the maker's cycle life: it is saved with the battery notes and is not a measurement.</p>
-    <pre class="env">KIRO_BATT_I2C_BUS=7
-KIRO_BATT_I2C_ADDR=69
-KIRO_BATT_CHEMISTRY=lipo
-KIRO_BATT_CELLS=4
-KIRO_BATT_CAPACITY_AH=10
-KIRO_BATT_CYCLE_LIFE=500</pre>
-    <p id="bat-using"></p>
-    <p class="small mute" data-i18n="bat.setup.sign">Wire IN+ toward the battery and IN- toward the robot, so a positive current means the pack is discharging. Percent starts from the voltage while the current is near zero, then follows the charge the chip has counted. Energy and charge on the chip start again at zero if the board loses power. Cycles and health stay in a file on the Jetson. On the robot, install smbus2 (pip install smbus2) and let this user read I2C.</p>
-  </details>
 </main>
 <div class="foot" id="ver"></div>
 <script src="vendor/chartjs/chart.umd.min.js"></script>

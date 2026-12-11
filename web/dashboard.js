@@ -78,13 +78,11 @@ function renderBatteryCard() {
   const table = $("battery-detail");
   if (!table) return;
   const known = !!(b && typeof b.percent === "number");
-  const health = t("bat.health." + ((b && b.health) || "unknown"));
-  const charging = !b || b.charging == null ? t("bat.unknown") : b.charging ? t("bat.charging") : t("bat.notcharging");
   const rows = [[t("bat.pct"), known ? Math.round(b.percent) + "%" : t("bat.unknown")],
-    [t("bat.kchg"), charging], [t("bat.health"), health]];
+    [t("bat.voltage"), b && typeof b.voltage_v === "number" ? b.voltage_v.toFixed(2) + " V" : t("bat.unknown")]];
   table.innerHTML = rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("");
   const src = (b && b.source) || "none";
-  $("battery-note").textContent = t({ mock: "bat.note.mock", ina228: "bat.note.live", motors: "bat.note.motors_short" }[src] || "bat.note.none");
+  $("battery-note").textContent = t({ mock: "bat.note.mock", motors: "bat.note.motors_short" }[src] || "bat.note.none");
 }
 
 function onRobot() {

@@ -1,3 +1,2 @@
 fastapi>=0.110
 uvicorn[standard]>=0.29
-smbus2>=0.4

@@ -1,6 +1,0 @@
-# Replaces /etc/udev/rules.d/rplidar.rules (the lidar maker's rule matched every CP2102).
-# RPLIDAR C1 (its adapter is a CP2102N) -> /dev/rplidar.
-# The NodeMCU battery bridge is a plain CP2102 with the same USB ids -> /dev/kiro_battery,
-# so the lidar driver never opens it. Install: see docs/BATTERY.md.
-KERNEL=="ttyUSB*", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{product}!="CP2102 USB to UART Bridge Controller", MODE:="0777", SYMLINK+="rplidar"
-KERNEL=="ttyUSB*", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{product}=="CP2102 USB to UART Bridge Controller", SYMLINK+="kiro_battery"
