@@ -38,6 +38,7 @@ from robot_server.battery import (
     OCV_TABLES,
     ocv_percent,
     ocv_volts,
+    motor_volts,
     parse_addr,
     problem_code,
     shunt_cal,
@@ -320,6 +321,47 @@ def test_a_missing_board_says_why_and_the_other_jumper_addresses_are_tried(tmp_p
         found = mon._open_reader()
         assert (found.bus_num, found.addr) == (1, 0x45)
         assert seen == [(7, 0x45), (7, 0x44), (7, 0x41), (1, 0x45)]
+    finally:
+        mon.close()
+
+
+def test_the_percent_comes_from_the_motors_when_the_monitor_is_missing(tmp_path):
+    boards = {
+        "base": {"state": "ok", "servos": {"7": {"v": 10.2}, "8": {"v": 10.4}, "9": {"v": 10.4}}},
+        "right_follower": {"state": "ok", "servos": {"1": {"v": 10.5}, "2": {"v": 0.0}}},  # 0 V: no power
+        "left_leader": {"state": "missing"},
+    }
+    assert motor_volts(boards) == pytest.approx(10.4)
+    assert motor_volts({"base": {"state": "busy"}}) is None
+    assert motor_volts({}) is None
+
+    def silent():
+        raise OSError(121, "Remote I/O error")
+
+    clock = {"t": 100.0}
+    cfg = _cfg(chemistry="li-ion", cells=3, capacity_ah=45.0)
+    mon = BatteryMonitor(False, state_path=tmp_path / "u.json", reader=silent, config=cfg, clock=lambda: clock["t"])
+    try:
+        assert mon.detail()["source"] == "unavailable"
+        mon.note_motor_volts(None)  # nothing read: nothing changes
+        assert mon.detail()["source"] == "unavailable"
+        mon.note_motor_volts(11.4)
+        clock["t"] += 30
+        body = mon.detail()
+        assert set(body) == set(API_FIELDS)
+        assert body["source"] == "motors"
+        assert body["voltage_v"] == pytest.approx(11.4)
+        assert body["cell_voltage_v"] == pytest.approx(3.8)
+        assert body["percent"] == pytest.approx(ocv_percent("li-ion", 3.8), abs=0.1)
+        assert body["current_a"] is None and body["charging"] is None
+        assert body["age_s"] == 30
+        assert body["problem"] is None
+        icon = mon.summary()
+        assert icon["source"] == "motors" and icon["percent"] == round(ocv_percent("li-ion", 3.8))
+        mon.note_motor_volts(10.4)  # nearly empty for a 3-cell lithium-ion pack
+        assert mon.detail()["percent"] < 10
+        clock["t"] += 1801
+        assert mon.detail()["source"] == "unavailable"  # too old to show
     finally:
         mon.close()
 

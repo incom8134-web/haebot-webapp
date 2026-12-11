@@ -32,7 +32,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from .battery import BatteryMonitor
+from .battery import BatteryMonitor, motor_volts
 from .camera import Camera, find_cameras, repair_top
 from .config import Config
 from .leadermath import JOINTS, leader_to_target
@@ -1453,7 +1453,11 @@ class Robot:
                 self._follow_watch()
                 self._lidar_watch()
                 self.rec.poll()
-                h["boards"] = self._boards() if n % 2 == 0 else self.health.get("boards", {})
+                if n % 2 == 0:
+                    h["boards"] = self._boards()
+                    self.battery_mon.note_motor_volts(motor_volts(h["boards"]))
+                else:
+                    h["boards"] = self.health.get("boards", {})
                 self.health = h
                 if n % 2 == 0:  # a camera plugged in shows up within a few seconds
                     self.refresh_cameras()
@@ -1476,7 +1480,8 @@ class Robot:
         """The battery icon. percent is 0-100 or None, charging is True/False or None.
 
         health is good, fair, poor or unknown (an estimate, see battery_detail).
-        source is "ina228" (the power monitor), "mock" (a sample) or "unavailable".
+        source is "ina228" (the power monitor), "motors" (the servos' supply voltage),
+        "mock" (a sample) or "unavailable".
         """
         self.battery_mon.set_mock(self.mock)
         return self.battery_mon.summary()
