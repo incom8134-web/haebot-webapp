@@ -33,6 +33,11 @@ The board needs 4–9 V on its 5 V pin. On the Jetson 40-pin header:
 | SCL | 5 |
 | SDA | 3 |
 
+**Pin 1 is at the end of the header next to the Ethernet port**, on the row along
+the board edge (odd pins 1, 3, 5 on the edge row, even pins 2, 4, 6 on the row
+toward the fan). Counted from the other end the wires land on pins 35-40, where
+there is no 5 V: the board stays dark and nothing answers.
+
 Pins 3 and 5 are `/dev/i2c-7` on this Jetson. The address jumpers are 69 (default,
 0x45), 68 (0x44) or 65 (0x41). The reader tries the configured address first,
 then the other two, so a moved jumper needs no setting. The red light on the
