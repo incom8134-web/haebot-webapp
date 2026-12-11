@@ -84,7 +84,7 @@ def _chip_regs() -> dict[int, list[int]]:
         REG_POWER: _be(8000, 3),                   # 10 W
         REG_ENERGY: _be(180000, 5),                # 3600 J = 1 Wh
         REG_CHARGE: _be(3600 * 2560, 5),           # 3600 C = 1 Ah
-        REG_DIAG_ALRT: _be((1 << 5) | (1 << 2) | (1 << 1), 2),
+        REG_DIAG_ALRT: _be((1 << 4) | (1 << 1), 2),
     }
 
 
@@ -109,8 +109,10 @@ def test_register_scaling_with_fake_values():
     assert decode_charge_c(3600 * 2560, LSB) / 3600 == pytest.approx(1.0, abs=1e-6)
     negative = (-3600 * 2560) & ((1 << 40) - 1)
     assert decode_charge_c(negative, LSB) / 3600 == pytest.approx(-1.0, abs=1e-6)
-    # Bit 2 is conversion-ready, not a fault. The fault names stay in bit order.
-    assert decode_alerts((1 << 5) | (1 << 2) | (1 << 1)) == ["bus_over_limit", "memory_checksum"]
+    # Bit 1 is conversion-ready, not a fault. Bit 0 set means the memory is fine.
+    assert decode_alerts(0x0003) == []  # what the real board reads with nothing wrong
+    assert decode_alerts((1 << 4) | (1 << 1) | 1) == ["bus_over_limit"]
+    assert decode_alerts((1 << 4) | (1 << 1)) == ["bus_over_limit", "memory_checksum"]
 
 
 def test_ina228_reads_a_fake_bus_and_programs_calibration():

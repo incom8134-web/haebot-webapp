@@ -54,18 +54,18 @@ VSHUNT_LSB_HIGH_V = 312.5e-9
 VBUS_LSB_V = 195.3125e-6
 DIETEMP_LSB_C = 7.8125e-3
 
-# Fault bits in DIAG_ALRT. Conversion-ready and the summary ALERT bit are not faults.
+# Fault bits in DIAG_ALRT. Bit 1 (conversion ready) is not a fault. Bit 0 (MEMSTAT) is 1 when
+# the memory is fine, so a checksum fault is that bit being 0. A healthy chip reads 0x0003.
 DIAG_FAULTS = (
     (11, "energy_overflow"),
     (10, "charge_overflow"),
     (9, "math_overflow"),
-    (8, "temperature_over_limit"),
-    (7, "shunt_over_limit"),
-    (6, "shunt_under_limit"),
-    (5, "bus_over_limit"),
-    (4, "bus_under_limit"),
-    (3, "power_over_limit"),
-    (1, "memory_checksum"),
+    (7, "temperature_over_limit"),
+    (6, "shunt_over_limit"),
+    (5, "shunt_under_limit"),
+    (4, "bus_over_limit"),
+    (3, "bus_under_limit"),
+    (2, "power_over_limit"),
 )
 
 # Rested open-circuit voltage per cell, percent. A rough lookup, not a gauge.
@@ -173,7 +173,10 @@ def decode_charge_c(raw40: int, lsb: float) -> float:
 
 def decode_alerts(raw16: int) -> list[str]:
     """Fault names set in DIAG_ALRT, highest bit first. Empty when nothing is wrong."""
-    return [name for bit, name in DIAG_FAULTS if raw16 & (1 << bit)]
+    faults = [name for bit, name in DIAG_FAULTS if raw16 & (1 << bit)]
+    if not raw16 & 1:
+        faults.append("memory_checksum")
+    return faults
 
 
 def normalize_chemistry(name: str) -> str:
