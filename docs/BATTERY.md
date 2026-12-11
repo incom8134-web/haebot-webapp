@@ -51,6 +51,26 @@ Check by hand (read only, nothing moves). The board shows up as `45` (or `44`, `
 i2cdetect -y -r 7
 ```
 
+## NodeMCU bridge and the lidar rule (11 Dec 2026)
+
+On the robot the chip did not answer the Jetson's header pins once the battery was
+connected (it answered once with the battery unplugged). A NodeMCU Amica now sits next to
+the board as a second reader over USB: wiring and loading in
+`firmware/battery_bridge/README.md`. It did not answer the NodeMCU either with the battery
+connected, so the board itself is suspect. The server does not read the bridge yet.
+
+The NodeMCU uses a CP2102 USB chip, like the lidar's adapter, and the lidar maker's udev
+rule named every CP2102 `/dev/rplidar`. The fixed rule gives the lidar `/dev/rplidar` and
+the NodeMCU `/dev/kiro_battery`. Install it once (run by the user):
+
+```bash
+sudo cp ~/Desktop/kiro-webapp/deploy/rplidar.rules /etc/udev/rules.d/rplidar.rules
+```
+
+```bash
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
 ## What the page estimates
 
 The chip has no state of charge, no health and no cycle count. The page says

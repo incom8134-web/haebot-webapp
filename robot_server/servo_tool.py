@@ -28,8 +28,11 @@ def out(**kw):
 
 def ports():
     links = {os.path.realpath(p): p for p in glob.glob("/dev/so101_*") + glob.glob("/dev/rplidar")}
+    battery = {os.path.realpath(p) for p in glob.glob("/dev/kiro_battery")}  # the NodeMCU, not a servo board
     found = []
     for dev in sorted(glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyUSB*")):
+        if dev in battery:
+            continue
         name = links.get(dev)
         found.append({"dev": name or dev, "real": dev, "arm": bool(name and "base" not in name and "rplidar" not in name),
                       "lidar": bool(name and "rplidar" in name)})
