@@ -89,8 +89,12 @@ API_FIELDS = (
     "source", "updated_at", "voltage_v", "current_a", "power_w", "energy_wh", "charge_ah",
     "temperature_c", "percent", "charging", "time_remaining_min", "cell_voltage_v", "cells",
     "chemistry", "capacity_ah", "health_pct", "health_estimated", "cycles", "cycles_estimated",
-    "alerts", "problem", "i2c_bus", "i2c_addr",
+    "alerts", "problem", "i2c_bus", "i2c_addr", "age_s",
 )
+
+# Without the power monitor, the percent comes from the supply voltage the servos report
+# (they run straight from the battery). Older than this, the reading is not shown.
+MOTOR_STALE_S = 1800.0
 
 # The Matek board's address jumpers: 69 (default), 68, 65. Tried after the configured one.
 MATEK_ADDRS = (0x45, 0x44, 0x41)
@@ -271,6 +275,23 @@ def parse_addr(text: str) -> int:
     return value
 
 
+def motor_volts(boards: dict) -> float | None:
+    """Battery voltage from a servo_probe result: the median of every servo's supply voltage.
+
+    Servos that report about 0 V (no power) are left out. None when no servo was read.
+    """
+    volts = sorted(
+        float(servo["v"])
+        for board in (boards or {}).values() if isinstance(board, dict)
+        for servo in (board.get("servos") or {}).values()
+        if isinstance(servo, dict) and _opt_float(servo.get("v")) is not None and servo["v"] > 1.0
+    )
+    if not volts:
+        return None
+    mid = len(volts) // 2
+    return volts[mid] if len(volts) % 2 else (volts[mid - 1] + volts[mid]) / 2
+
+
 def problem_code(exc: BaseException) -> str:
     """Why there is no live reading, as a short code the Battery page turns into words."""
     text = str(exc)
@@ -291,14 +312,13 @@ def iso_now() -> str:
 
 @dataclass(frozen=True)
 class BatteryConfig:
-    """The pack and the chip. Defaults match the Matek board and a stand-in 4S 10 Ah pack.
-
-    The stand-in pack is not a measurement of this robot. Set the env vars to the real pack.
+    """The pack and the chip. Defaults match the Matek board and the robot's pack since
+    11 Dec 2026: a Volton 12 V 45 Ah lithium-ion pack (3 cells, 12.6 V full).
     """
 
-    chemistry: str = "lipo"
-    cells: int = 4
-    capacity_ah: float = 10.0
+    chemistry: str = "li-ion"
+    cells: int = 3
+    capacity_ah: float = 45.0
     cycle_life: float | None = None
     shunt_ohm: float = 0.0002
     max_current_a: float = 204.8
@@ -310,7 +330,7 @@ class BatteryConfig:
 
     @classmethod
     def from_env(cls) -> "BatteryConfig":
-        chem = normalize_chemistry(os.environ.get("KIRO_BATT_CHEMISTRY", "lipo"))
+        chem = normalize_chemistry(os.environ.get("KIRO_BATT_CHEMISTRY", "li-ion"))
         given = (os.environ.get("KIRO_BATT_CHEMISTRY", "") or "").strip()
         if given and normalize_chemistry(given) == "lipo" and given.lower().replace("_", "").replace(" ", "") not in (
             "lipo", "li-po", "lipolymer", ""):
@@ -330,8 +350,8 @@ class BatteryConfig:
                     life = None
         return cls(
             chemistry=chem,
-            cells=_env_int("KIRO_BATT_CELLS", 4, 1, 24),
-            capacity_ah=_env_float("KIRO_BATT_CAPACITY_AH", 10.0, 0.1, 1000.0),
+            cells=_env_int("KIRO_BATT_CELLS", 3, 1, 24),
+            capacity_ah=_env_float("KIRO_BATT_CAPACITY_AH", 45.0, 0.1, 1000.0),
             cycle_life=life,
             shunt_ohm=_env_float("KIRO_BATT_SHUNT_OHM", 0.0002, 1e-6, 1.0),
             max_current_a=_env_float("KIRO_BATT_MAX_A", 204.8, 0.1, 1000.0),
@@ -691,6 +711,7 @@ class BatteryMonitor:
         self._ina: Ina228 | None = None
         self._hw: dict | None = None
         self._problem: str | None = None
+        self._motor: tuple[float, float] | None = None  # (volts, clock time) from the servos
         self._logged: str | None = None
         self._saved_at = 0.0
         self._lock = threading.Lock()
@@ -704,6 +725,13 @@ class BatteryMonitor:
         """Follow Robot.mock. Turning the pretend robot off does not open the I2C bus by itself."""
         with self._lock:
             self.mock = bool(mock)
+
+    def note_motor_volts(self, volts: float | None) -> None:
+        """The battery voltage the servos just reported (motor_volts). None keeps the last one."""
+        if volts is None:
+            return
+        with self._lock:
+            self._motor = (float(volts), self.clock())
 
     def detail(self) -> dict:
         with self._lock:
@@ -735,19 +763,30 @@ class BatteryMonitor:
 
     def _detail(self) -> dict:
         now = self.clock()
+        age = None
         if self.mock:
             sample = mock_sample(now - self._t0, self.cfg)
             self._estimator.update(sample, now)
             source = "mock"
-        elif self._hw is None:
-            sample = None
-            source = "unavailable"
-        else:
+        elif self._hw is not None:
             sample = self._hw
             self._estimator.update(sample, now)
             source = "ina228"
+        elif self._motor is not None and now - self._motor[1] <= MOTOR_STALE_S:
+            sample = None
+            source = "motors"
+            age = now - self._motor[1]
+        else:
+            sample = None
+            source = "unavailable"
         body = self._estimator.public(sample)
+        if source == "motors":
+            # Voltage only: the percent is the rested-voltage table, read straight off each time.
+            cell = self._motor[0] / self.cfg.cells
+            body.update(voltage_v=_round(self._motor[0], 2), cell_voltage_v=_round(cell, 3),
+                        percent=_round(ocv_percent(self.cfg.chemistry, cell), 1))
         body["source"] = source
+        body["age_s"] = None if age is None else int(round(age))
         body["problem"] = (self._problem or "starting") if source == "unavailable" else None
         live = self._ina if source == "ina228" else None
         body["i2c_bus"] = getattr(live, "bus_num", self.cfg.i2c_bus)

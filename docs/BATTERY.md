@@ -51,6 +51,23 @@ Check by hand (read only, nothing moves). The board shows up as `45` (or `44`, `
 i2cdetect -y -r 7
 ```
 
+## Percent from the motors' voltage (11 Dec 2026)
+
+While the power monitor gives no reading, the page uses the supply voltage the servos
+report: they run straight from the battery. Every second health round runs
+`servo_probe.py` (read only), and the median of all servo voltages is the battery
+voltage. The percent is the rested-voltage table for the pack, read straight off.
+`source` is `motors` and `age_s` says how old the reading is.
+
+| Limit | Why |
+|---|---|
+| Voltage and percent only | No current, power, time left, health or cycles |
+| Lower while driving | The voltage sags under load; check it when the robot is still |
+| Not read while a program uses the boards | A busy port is skipped; the last reading stays, with its age, for 30 minutes |
+
+Below 20% the gauge says **Charge soon** and the header icon turns to the low colour.
+For this pack about 10.5 V is nearly empty and 12.6 V is full.
+
 ## NodeMCU bridge and the lidar rule (11 Dec 2026)
 
 On the robot the chip did not answer the Jetson's header pins once the battery was
@@ -95,8 +112,9 @@ and the learned capacity are kept in a JSON file:
 `KIRO_BATT_STATE` overrides both. `KIRO_BATT_CYCLE_LIFE` (the maker's cycle
 life) is stored in that file. It is not a measurement and it is not shown as one.
 
-The pack defaults (4S LiPo, 10 Ah) are a stand-in so the page has numbers.
-Set them to the pack on this robot before trusting the percent.
+The pack defaults are the robot's pack since 11 Dec 2026: a Volton 12 V 45 Ah
+lithium-ion pack with LG cells (3 cells in series, 12.6 V full). Lithium-ion, 3 cells,
+45 Ah. The env vars below override them.
 
 ## Settings
 

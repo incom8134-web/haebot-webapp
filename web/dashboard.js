@@ -84,7 +84,7 @@ function renderBatteryCard() {
     [t("bat.kchg"), charging], [t("bat.health"), health]];
   table.innerHTML = rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("");
   const src = (b && b.source) || "none";
-  $("battery-note").textContent = t(src === "mock" ? "bat.note.mock" : src === "ina228" ? "bat.note.live" : "bat.note.none");
+  $("battery-note").textContent = t({ mock: "bat.note.mock", ina228: "bat.note.live", motors: "bat.note.motors_short" }[src] || "bat.note.none");
 }
 
 function onRobot() {

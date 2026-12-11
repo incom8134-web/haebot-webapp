@@ -79,6 +79,8 @@ function fillTiles(b) {
 }
 
 function chargeState(b) {
+  if (b && typeof b.percent === "number" && b.percent <= 20 && !b.charging) return t("bat.charge_soon");
+  if (b && b.source === "motors") return t("bat.from_motors");
   if (!b || b.current_a == null || b.charging == null) return t("bat.unknown");
   if (b.charging) return t("bat.charging");
   if (Math.abs(b.current_a) <= 0.05) return t("bat.resting");
@@ -96,13 +98,18 @@ function renderGauge(b) {
   g.setAttribute("aria-label", (pct == null ? t("bat.unknown") : Math.round(pct) + "%") + ", " + state);
 }
 
+function fmtAge(s) {
+  return s == null ? "—" : s < 60 ? t("bat.secs", { n: s }) : fmtMin(s / 60);
+}
+
 function renderSource(b) {
-  const src = b && (b.source === "ina228" || b.source === "mock") ? b.source : "unavailable";
+  const src = b && ["ina228", "motors", "mock"].includes(b.source) ? b.source : "unavailable";
   const chip = $("bat-source");
   chip.textContent = t("bat.source." + src);
-  chip.className = "chip " + (src === "ina228" ? "pass" : src === "mock" ? "confirm" : "fail");
+  chip.className = "chip " + (src === "ina228" || src === "motors" ? "pass" : src === "mock" ? "confirm" : "fail");
   const why = b && b.problem ? "bat.problem." + b.problem : "bat.note.none";
-  $("bat-sub").textContent = t(src === "ina228" ? "bat.note.live" : src === "mock" ? "bat.note.mock" : why, { bus: b && b.i2c_bus });
+  const note = { ina228: "bat.note.live", motors: "bat.note.motors", mock: "bat.note.mock" }[src] || why;
+  $("bat-sub").textContent = t(note, { bus: b && b.i2c_bus, age: fmtAge(b && b.age_s) });
   if (b && b.chemistry) {
     $("bat-using").textContent = t("bat.using", {
       chem: t("bat.chem." + b.chemistry), cells: b.cells, ah: b.capacity_ah,
