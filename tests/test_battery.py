@@ -305,6 +305,22 @@ def test_a_missing_board_says_why_and_the_other_jumper_addresses_are_tried(tmp_p
     finally:
         mon.close()
 
+    seen = []
+
+    def answer_on_pins_27_28(self):
+        seen.append((self.bus_num, self.addr))
+        if self.bus_num != 1 or self.addr != 0x45:
+            raise OSError(121, "Remote I/O error")
+
+    monkeypatch.setattr(Ina228, "open", answer_on_pins_27_28)
+    mon = BatteryMonitor(True, state_path=tmp_path / "m2.json", config=_cfg())
+    try:
+        found = mon._open_reader()
+        assert (found.bus_num, found.addr) == (1, 0x45)
+        assert seen == [(7, 0x45), (7, 0x44), (7, 0x41), (1, 0x45)]
+    finally:
+        mon.close()
+
 
 def test_saved_cycles_come_back(tmp_path):
     path = tmp_path / "saved.json"

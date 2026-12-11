@@ -94,6 +94,8 @@ API_FIELDS = (
 
 # The Matek board's address jumpers: 69 (default), 68, 65. Tried after the configured one.
 MATEK_ADDRS = (0x45, 0x44, 0x41)
+# The two I2C buses on the Jetson's 40-pin header: pins 3 and 5 (400 kHz), pins 27 and 28 (100 kHz).
+HEADER_BUSES = (7, 1)
 
 _CHEM_ALIASES = {
     "lipo": "lipo", "li-po": "lipo", "lipolymer": "lipo",
@@ -744,8 +746,9 @@ class BatteryMonitor:
         body = self._estimator.public(sample)
         body["source"] = source
         body["problem"] = (self._problem or "starting") if source == "unavailable" else None
-        body["i2c_bus"] = self.cfg.i2c_bus
-        body["i2c_addr"] = getattr(self._ina, "addr", self.cfg.i2c_addr) if source == "ina228" else self.cfg.i2c_addr
+        live = self._ina if source == "ina228" else None
+        body["i2c_bus"] = getattr(live, "bus_num", self.cfg.i2c_bus)
+        body["i2c_addr"] = getattr(live, "addr", self.cfg.i2c_addr)
         body["updated_at"] = iso_now()
         self._save(force=False, now=now)
         return body
@@ -761,20 +764,23 @@ class BatteryMonitor:
             log.warning("battery state was not saved: %s", exc)
 
     def _open_reader(self) -> Ina228:
-        """The configured address first, then the board's other jumper addresses."""
+        """The configured bus and address first, then the other header bus and jumper addresses."""
         found = None
-        for addr in dict.fromkeys((self.cfg.i2c_addr, *MATEK_ADDRS)):
-            ina = Ina228(self.cfg.i2c_bus, addr, self.cfg.shunt_ohm, self.cfg.max_current_a)
-            try:
-                ina.open()
-                return ina
-            except OSError as exc:
-                ina.close()
-                code = problem_code(exc)
-                if code in ("no_smbus2", "no_permission", "no_bus"):
-                    raise
-                if found is None or code == "not_ina228":
-                    found = exc
+        for bus in dict.fromkeys((self.cfg.i2c_bus, *HEADER_BUSES)):
+            for addr in dict.fromkeys((self.cfg.i2c_addr, *MATEK_ADDRS)):
+                ina = Ina228(bus, addr, self.cfg.shunt_ohm, self.cfg.max_current_a)
+                try:
+                    ina.open()
+                    return ina
+                except OSError as exc:
+                    ina.close()
+                    code = problem_code(exc)
+                    if code == "no_smbus2":
+                        raise
+                    if found is None or code == "not_ina228":
+                        found = exc
+                    if code in ("no_permission", "no_bus"):
+                        break
         raise found
 
     def _loop(self) -> None:
@@ -792,7 +798,8 @@ class BatteryMonitor:
                 self._hw = sample
                 self._problem = None
             if self._logged:
-                log.info("battery monitor found on I2C bus %s at %s", self.cfg.i2c_bus, getattr(self._ina, "addr", "?"))
+                log.info("battery monitor found on I2C bus %s at %s",
+                         getattr(self._ina, "bus_num", "?"), getattr(self._ina, "addr", "?"))
             self._logged = None
         except Exception as exc:  # noqa: BLE001 - a missing board must not stop the server
             code = problem_code(exc)
@@ -803,5 +810,6 @@ class BatteryMonitor:
                     self._ina.close()
                     self._ina = None
             if self._logged != code:
-                log.warning("battery monitor unavailable (%s) on I2C bus %s: %s", code, self.cfg.i2c_bus, exc)
+                log.warning("battery monitor unavailable (%s) on I2C buses %s: %s", code,
+                            ", ".join(str(b) for b in dict.fromkeys((self.cfg.i2c_bus, *HEADER_BUSES))), exc)
                 self._logged = code

@@ -38,9 +38,11 @@ the board edge (odd pins 1, 3, 5 on the edge row, even pins 2, 4, 6 on the row
 toward the fan). Counted from the other end the wires land on pins 35-40, where
 there is no 5 V: the board stays dark and nothing answers.
 
-Pins 3 and 5 are `/dev/i2c-7` on this Jetson. The address jumpers are 69 (default,
-0x45), 68 (0x44) or 65 (0x41). The reader tries the configured address first,
-then the other two, so a moved jumper needs no setting. The red light on the
+Pins 3 and 5 are `/dev/i2c-7` on this Jetson (400 kHz). Pins 27 (SDA) and 28 (SCL)
+are `/dev/i2c-1` (100 kHz, slower and more forgiving with long jumper wires). The
+address jumpers are 69 (default, 0x45), 68 (0x44) or 65 (0x41). The reader tries
+the configured bus and address first, then bus 7 and bus 1 with all three
+addresses, so a moved jumper or the other header pins need no setting. The red light on the
 board shows it has power.
 
 Check by hand (read only, nothing moves). The board shows up as `45` (or `44`, `41`):
