@@ -1477,17 +1477,13 @@ class Robot:
         return jobs
 
     def battery(self) -> dict:
-        """The battery icon. percent is 0-100 or None, charging is True/False or None.
-
-        health is good, fair, poor or unknown (an estimate, see battery_detail).
-        source is "ina228" (the power monitor), "motors" (the servos' supply voltage),
-        "mock" (a sample) or "unavailable".
-        """
+        """The battery icon: percent 0-100 or None, voltage_v, and source "motors" (the servos'
+        supply voltage), "mock" (a sample) or "unavailable"."""
         self.battery_mon.set_mock(self.mock)
         return self.battery_mon.summary()
 
     def battery_detail(self) -> dict:
-        """Full reading for /api/battery, including the estimated percent, health and cycles."""
+        """Full reading for /api/battery: voltage, cell voltage, estimated percent, reading age."""
         self.battery_mon.set_mock(self.mock)
         return self.battery_mon.detail()
 

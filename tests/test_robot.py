@@ -694,12 +694,13 @@ def test_a_missing_queue_shortcut_does_not_stop_playback(monkeypatch):
         rollout_runner.prepare()
 
 
-def test_battery_is_a_sample_in_mock_and_unknown_until_wired(cfg):
+def test_battery_is_a_sample_in_mock_and_unknown_until_the_motors_report(cfg):
     r = Robot(cfg, MockBase())
     try:
-        assert r.snapshot()["battery"] == {"percent": 76, "charging": False, "health": "good", "source": "mock"}
+        icon = r.snapshot()["battery"]
+        assert icon["percent"] == 76 and icon["source"] == "mock" and icon["voltage_v"] > 11
         r.mock = False
-        assert r.battery() == {"percent": None, "charging": None, "health": "unknown", "source": "unavailable"}
+        assert r.battery() == {"percent": None, "voltage_v": None, "source": "unavailable"}
     finally:
         r.close()
 

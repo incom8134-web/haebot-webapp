@@ -581,7 +581,7 @@ def create_app(cfg: Config | None = None, base=None, robot: Robot | None = None)
 
     @app.get("/api/battery")
     def battery(request: Request) -> dict:
-        """INA228 readings plus the estimated percent, time remaining, health and cycles."""
+        """Battery voltage from the motors and the estimated percent."""
         require_login(request)
         return state["robot"].battery_detail()
 

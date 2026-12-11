@@ -1,8 +1,8 @@
 "use strict";
 /*
  * Battery Management. The header percent comes from the same reading as the gauge.
- * Voltage and current for the chart are kept in this browser for five minutes.
- * Percent, health and cycles are estimates; the chip does not measure them.
+ * The voltage is what the motors report (they run straight from the battery); the percent
+ * is estimated from it. The chart keeps five minutes of voltage in this browser.
  */
 const $ = (id) => document.getElementById(id);
 const esc = (s) => Kiro.esc(s);
@@ -16,16 +16,8 @@ let link = null;
 
 const TILES = [
   { id: "voltage", label: "bat.voltage", unit: "V", digits: 2, pick: (b) => b.voltage_v },
-  { id: "current", label: "bat.current", unit: "A", digits: 2, pick: (b) => b.current_a },
-  { id: "power", label: "bat.power", unit: "W", digits: 1, pick: (b) => b.power_w },
-  { id: "temp", label: "bat.temp", unit: "°C", digits: 1, pick: (b) => b.temperature_c },
-  { id: "energy", label: "bat.energy", unit: "Wh", digits: 2, pick: (b) => b.energy_wh, sub: () => t("bat.since") },
-  { id: "charge", label: "bat.charge", unit: "Ah", digits: 3, pick: (b) => b.charge_ah, sub: () => t("bat.since") },
-  { id: "time", label: "bat.time", pick: (b) => b.time_remaining_min, text: (v) => fmtMin(v) },
   { id: "cell", label: "bat.cell", unit: "V", digits: 3, pick: (b) => b.cell_voltage_v, sub: (b) => chemLine(b) },
-  { id: "health", label: "bat.health", unit: "%", digits: 0, est: true, pick: (b) => b.health_pct,
-    sub: (b) => b && b.health_pct == null ? t("bat.health.pending") : "" },
-  { id: "cycles", label: "bat.cycles", digits: 1, est: true, pick: (b) => b.cycles },
+  { id: "age", label: "bat.age", pick: (b) => b.age_s, text: (v) => fmtAge(v) },
 ];
 
 function readTheme() {
@@ -53,18 +45,15 @@ function chemLine(b) {
 }
 
 function headerBattery() {
-  if (st.batt) return { percent: st.batt.percent, charging: st.batt.charging, source: st.batt.source };
+  if (st.batt) return { percent: st.batt.percent, voltage_v: st.batt.voltage_v, source: st.batt.source };
   return st.robot && st.robot.battery;
 }
 
 function buildTiles() {
-  const live = new Set(["voltage", "current", "power", "temp"]);
-  for (const target of ["bat-tiles", "usage-tiles"]) {
-    $(target).innerHTML = TILES.filter((tl) => live.has(tl.id) === (target === "bat-tiles")).map((tl) => `<div class="tile">
-    <span class="k">${esc(t(tl.label))}${tl.est ? `<em class="est">${esc(t("bat.estimated"))}</em>` : ""}</span>
+  $("bat-tiles").innerHTML = TILES.map((tl) => `<div class="tile">
+    <span class="k">${esc(t(tl.label))}</span>
     <div class="num"><b id="bv-${tl.id}">—</b>${tl.unit ? `<i>${esc(tl.unit)}</i>` : ""}</div>
     <span class="sub" id="bs-${tl.id}"></span></div>`).join("");
-  }
 }
 
 function fillTiles(b) {
@@ -79,19 +68,17 @@ function fillTiles(b) {
 }
 
 function chargeState(b) {
-  if (b && typeof b.percent === "number" && b.percent <= 20 && !b.charging) return t("bat.charge_soon");
+  if (b && typeof b.percent === "number" && b.percent <= 20) return t("bat.charge_soon");
   if (b && b.source === "motors") return t("bat.from_motors");
-  if (!b || b.current_a == null || b.charging == null) return t("bat.unknown");
-  if (b.charging) return t("bat.charging");
-  if (Math.abs(b.current_a) <= 0.05) return t("bat.resting");
-  return t("bat.discharging");
+  if (b && b.source === "mock") return t("bat.source.mock");
+  return t("bat.unknown");
 }
 
 function renderGauge(b) {
   const pct = b && typeof b.percent === "number" ? b.percent : null;
   const g = $("gauge");
   g.style.setProperty("--pct", pct == null ? "0" : String(Math.max(0, Math.min(100, pct))));
-  g.dataset.st = pct == null ? "none" : b.charging ? "charge" : pct <= 20 ? "low" : "ok";
+  g.dataset.st = pct == null ? "none" : pct <= 20 ? "low" : "ok";
   $("g-pct").textContent = pct == null ? "—" : Math.round(pct) + "%";
   const state = chargeState(b);
   $("g-state").textContent = state;
@@ -103,13 +90,12 @@ function fmtAge(s) {
 }
 
 function renderSource(b) {
-  const src = b && ["ina228", "motors", "mock"].includes(b.source) ? b.source : "unavailable";
+  const src = b && ["motors", "mock"].includes(b.source) ? b.source : "unavailable";
   const chip = $("bat-source");
   chip.textContent = t("bat.source." + src);
-  chip.className = "chip " + (src === "ina228" || src === "motors" ? "pass" : src === "mock" ? "confirm" : "fail");
-  const why = b && b.problem ? "bat.problem." + b.problem : "bat.note.none";
-  const note = { ina228: "bat.note.live", motors: "bat.note.motors", mock: "bat.note.mock" }[src] || why;
-  $("bat-sub").textContent = t(note, { bus: b && b.i2c_bus, age: fmtAge(b && b.age_s) });
+  chip.className = "chip " + (src === "motors" ? "pass" : src === "mock" ? "confirm" : "fail");
+  const note = { motors: "bat.note.motors", mock: "bat.note.mock" }[src] || "bat.note.none";
+  $("bat-sub").textContent = t(note, { age: fmtAge(b && b.age_s) });
   if (b && b.chemistry) {
     $("bat-using").textContent = t("bat.using", {
       chem: t("bat.chem." + b.chemistry), cells: b.cells, ah: b.capacity_ah,
@@ -117,33 +103,18 @@ function renderSource(b) {
   }
 }
 
-function renderAlerts(b) {
-  const items = (b && b.alerts) || [];
-  const list = $("bat-alerts");
-  if (!items.length) {
-    list.innerHTML = `<li class="mute">${esc(t(b ? "bat.alerts.none" : "bat.unknown"))}</li>`;
-    return;
-  }
-  list.innerHTML = items.map((code) => {
-    const key = "bat.alert." + code;
-    const label = t(key);
-    return `<li>${esc(label === key ? code : label)}</li>`;
-  }).join("");
-}
-
 function renderBatt() {
   const b = st.batt;
   renderGauge(b);
   fillTiles(b);
   renderSource(b);
-  renderAlerts(b);
   updateChart();
 }
 
 function pushHist(b) {
-  if (!b || (b.voltage_v == null && b.current_a == null)) return;
+  if (!b || b.voltage_v == null) return;
   const x = Date.now() / 1000;
-  hist.push({ x, v: b.voltage_v, a: b.current_a });
+  hist.push({ x, v: b.voltage_v });
   const cut = x - 300;
   while (hist.length && hist[0].x < cut) hist.shift();
 }
@@ -162,14 +133,12 @@ function buildChart() {
     data: { datasets: [
       { label: t("bat.voltage"), yAxisID: "y", data: [], borderColor: theme.series[0], backgroundColor: theme.series[0] + "22",
         borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: 0.25, fill: false },
-      { label: t("bat.current"), yAxisID: "y1", data: [], borderColor: theme.series[1], backgroundColor: theme.series[1] + "22",
-        borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: 0.25, fill: false },
     ] },
     options: {
       responsive: true, maintainAspectRatio: false, animation: false,
       interaction: { mode: "index", intersect: false },
       plugins: {
-        legend: { display: true, position: "top", align: "end", labels: { color: theme.ink2, boxWidth: 10, boxHeight: 10, usePointStyle: true, pointStyle: "rectRounded", font: { size: 11 } } },
+        legend: { display: false },
         tooltip: {
           backgroundColor: theme.panel, titleColor: theme.ink, bodyColor: theme.ink2, borderColor: theme.line2, borderWidth: 1, padding: 10,
           callbacks: { title: (items) => items[0] ? timeTick(items[0].parsed.x) : "" },
@@ -178,7 +147,6 @@ function buildChart() {
       scales: {
         x: { type: "linear", grid, border: { display: false }, ticks: { ...ticks, maxTicksLimit: 5, callback: timeTick } },
         y: { position: "left", grid, border: { display: false }, ticks, title: { display: true, text: "V", color: theme.mute } },
-        y1: { position: "right", grid: { drawOnChartArea: false }, border: { display: false }, ticks, title: { display: true, text: "A", color: theme.mute } },
       },
     },
   });
@@ -188,8 +156,7 @@ function buildChart() {
 function updateChart() {
   if (!chart) return;
   const now = Date.now() / 1000;
-  chart.data.datasets[0].data = hist.filter((p) => p.v != null).map((p) => ({ x: p.x, y: p.v }));
-  chart.data.datasets[1].data = hist.filter((p) => p.a != null).map((p) => ({ x: p.x, y: p.a }));
+  chart.data.datasets[0].data = hist.map((p) => ({ x: p.x, y: p.v }));
   // Keep five minutes, but while the page is young zoom to the samples so the line is readable.
   const span = hist.length > 1 ? Math.max(8, now - hist[0].x) : 8;
   chart.options.scales.x.min = now - Math.min(300, span);
