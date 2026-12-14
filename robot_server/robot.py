@@ -231,6 +231,7 @@ class Robot:
         self._seq = 0
         self._udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._wave_stop = threading.Event()
+        self._probe_quiet_until = 0.0   # a probe that hung on a stuck USB board pauses the probes (bus_lock stays free)
         self._wave_thread: threading.Thread | None = None
         self._estop_lock = threading.Lock()
         self._fold_cancel = threading.Event()  # set = the pending fold-home after an E-STOP is cancelled
@@ -1008,7 +1009,7 @@ class Robot:
         power cut or a recalibration a stale target makes the arm flip. None = done, else why not to start."""
         if self.mock:
             return None
-        if not self.bus_lock.acquire(timeout=10):
+        if not self.bus_lock.acquire(timeout=20):   # a probe takes up to 8 s
             return "Servo check is busy. Try again."
         try:
             r = subprocess.run([sys.executable, str(HERE / "servo_sync.py"), *ports], capture_output=True, text=True, timeout=15)
@@ -1487,13 +1488,21 @@ class Robot:
     def _boards(self) -> dict:
         if self.mock:
             return {}
+        if time.monotonic() < self._probe_quiet_until:
+            return self.health.get("boards", {})
         with self.bus_lock:  # no job can start while the probe reads
             skip = [k for k, dev in PORT.items() if self.jobs.busy(frozenset({dev}))]
             try:
                 r = subprocess.run([sys.executable, str(HERE / "servo_probe.py"), "--skip", ",".join(skip) or "-"],
                                    capture_output=True, text=True, timeout=8)
                 return json.loads(r.stdout or "{}").get("boards", {})
-            except (subprocess.TimeoutExpired, ValueError) as e:
+            except subprocess.TimeoutExpired as e:
+                # A hung USB board (open() never returns) makes every probe take the full 8 s while holding
+                # bus_lock, and then the other arm cannot start either. Pause the probes for a minute.
+                self._probe_quiet_until = time.monotonic() + 60
+                log.warning("servo probe timed out (a USB board is not answering); probes paused for 60 s")
+                return {"_error": str(e)[:80]}
+            except ValueError as e:
                 return {"_error": str(e)[:80]}
 
     def _health_loop(self) -> None:

@@ -179,6 +179,29 @@ def test_wave_starts_and_ends_at_the_start_pose_and_stays_small():
     assert max(abs(a["wrist_flex"] - b["wrist_flex"]) for a, b in zip(steps, steps[1:])) < 5.0   # no jumps at 30 Hz
 
 
+def test_a_hung_probe_pauses_the_probes_so_the_other_arm_can_start(cfg, monkeypatch):
+    import subprocess as sp
+    import robot_server.robot as rr
+    r = Robot(cfg, MockBase())
+    try:
+        r.mock = False
+        calls = []
+
+        def hang(*a, **kw):
+            calls.append(1)
+            raise sp.TimeoutExpired(cmd="servo_probe", timeout=8)
+
+        monkeypatch.setattr(rr.subprocess, "run", hang)
+        assert "_error" in r._boards()
+        assert r._boards() == r.health.get("boards", {})       # paused: no second 8 s wait on the lock
+        assert len(calls) == 1
+        assert r.bus_lock.acquire(timeout=0.1)                  # the lock is free for an arm action
+        r.bus_lock.release()
+    finally:
+        r.mock = True
+        r.close()
+
+
 def test_hello_goes_to_the_middle_pose_waves_and_comes_back():
     from robot_server.robot import HELLO, HELLO_MOVE_S, WAVE, hello_target
     start = {"shoulder_pan": 30.0, "shoulder_lift": -90.0, "elbow_flex": 85.0, "wrist_flex": 40.0, "wrist_roll": 12.0, "gripper": 5.0}
