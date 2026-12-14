@@ -992,7 +992,9 @@ class Robot:
         else:
             cmd = [str(self.venv / "bin" / "python"), str(self.so101 / "twin_bridge.py"), "--arms", ",".join(_sides(side)),
                    "--to", "127.0.0.1:5005", "--listen", f"{BRIDGE_ADDR[0]}:{BRIDGE_ADDR[1]}", "--allow-from", "127.0.0.1",
-                   "--ramp", "40", "--deadman", "0.5", "--status-json", "--quiet"]
+                   # The wave sends its own smooth path (hello_target) and needs ~145 deg/s at the top of a swing;
+                   # leader arms keep the gentle 40 deg/s ramp.
+                   "--ramp", "160" if mode == "wave" else "40", "--deadman", "0.5", "--status-json", "--quiet"]
         uses = frozenset(PORT[f"{s}_follower"] for s in _sides(side))
         ok, msg = self._start("bridge", JobSpec(cmd, uses, cwd=str(self.so101) if not self.mock else None, env=self._venv_env(),
                                                 label=f"{mode} both arms" if side == "both" else f"{mode} {side} arm", stop_wait=8.0), who)
@@ -1157,7 +1159,7 @@ class Robot:
 
     def _wave_run(self, side: str, who: str) -> None:
         try:
-            start = None
+            start, seen = None, {}
             t_end = time.monotonic() + 20  # the bridge needs a few seconds to connect to the arm
             while time.monotonic() < t_end and not self._wave_stop.is_set():
                 st = self._bridge_status()
@@ -1165,8 +1167,10 @@ class Robot:
                     start = {j: 0.0 for j in JOINTS}
                     break
                 if st and st.get("arms", {}).get(side, {}).get("obs"):
-                    start = dict(st["arms"][side]["obs"])
-                    break
+                    seen[st.get("t")] = dict(st["arms"][side]["obs"])
+                    if len(seen) >= 3:         # three status lines: the middle reading per joint, one bad read is ignored
+                        start = {j: sorted(o[j] for o in seen.values())[1] for j in JOINTS}
+                        break
                 time.sleep(0.2)
             if start is None:
                 self.event(who, "wave: the arm did not answer")
@@ -1181,7 +1185,7 @@ class Robot:
                         break
                     tgt = start                                # hold the start pose while the motors settle
                 if not self.mock:
-                    self._bridge_send(side, tgt)
+                    self._bridge_send(side, {j: v for j, v in tgt.items() if j != "wrist_roll"})   # the roll stays put
                 time.sleep(1.0 / rate)
         finally:
             if self.bridge_mode == "wave":
@@ -1597,10 +1601,6 @@ class Robot:
     def close(self) -> None:
         self._stop.set()
         self._wave_stop.set()
-        try:
-            self.battery_mon.close()
-        except Exception:  # noqa: BLE001 - saving the cycle count must not block shutdown
-            log.warning("battery monitor did not close", exc_info=True)
         self.colab.close()
         stopped = self.jobs.stop_all()
         log.info("server stopping; stopped: %s", ", ".join(stopped) or "nothing running")
