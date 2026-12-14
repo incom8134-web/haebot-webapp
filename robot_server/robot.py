@@ -54,10 +54,19 @@ PORT = {
     "base": "/dev/so101_base",
 }
 SIDES = ("right", "left", "both")
-# The hello wave (event demo): from the arm's current pose. Swings ease in over the first cycle and
-# out over the last one, so the arm starts and ends where it was. Degrees, gripper 0-100; the
-# bridge still clamps every target to the calibrated limits.
+# The hello wave (event demo, one button): the arm eases into the hello pose, waves, and eases back
+# to where it was. Hello pose = 0 deg on shoulder, elbow and wrist flex: the middle of each joint's
+# calibrated range (upper arm up, forearm forward); wrist roll and gripper stay as they are.
+# Swings ease in over the first cycle and out over the last. Degrees, gripper 0-100; the bridge
+# still clamps every target to the calibrated limits.
 WAVE = {"period": 1.3, "cycles": 5, "wrist_flex": 30.0, "shoulder_pan": 10.0, "gripper": 30.0}
+HELLO = {"shoulder_pan": 0.0, "shoulder_lift": 0.0, "elbow_flex": 0.0, "wrist_flex": 0.0}
+HELLO_MOVE_S = 2.5
+
+
+def _ease(x: float) -> float:
+    x = max(0.0, min(1.0, x))
+    return x * x * (3 - 2 * x)
 
 
 def wave_target(start: dict, t: float) -> dict | None:
@@ -74,6 +83,23 @@ def wave_target(start: dict, t: float) -> dict | None:
     tgt["shoulder_pan"] = start["shoulder_pan"] + WAVE["shoulder_pan"] * a
     tgt["gripper"] = max(0.0, min(100.0, start["gripper"] + WAVE["gripper"] * a))
     return tgt
+
+
+def hello_target(start: dict, t: float) -> dict | None:
+    """The whole hello: start -> hello pose -> wave -> back to start. None when it is over."""
+    hello = {**start, **HELLO}
+    wave_s = WAVE["period"] * WAVE["cycles"]
+    if t < HELLO_MOVE_S:
+        k = _ease(t / HELLO_MOVE_S)
+        return {j: start[j] + (hello[j] - start[j]) * k for j in start}
+    t -= HELLO_MOVE_S
+    if t < wave_s:
+        return wave_target(hello, t)
+    t -= wave_s
+    if t < HELLO_MOVE_S:
+        k = _ease(t / HELLO_MOVE_S)
+        return {j: hello[j] + (start[j] - hello[j]) * k for j in start}
+    return None
 ARM_ACTIONS = {"fold": "--tuck", "hold": "--hold", "release": "--release"}
 ROS_SETUP = "unset PYTHONPATH; source /opt/ros/jazzy/setup.bash; source \"$HOME/ros2_ws/install/setup.bash\"; "
 # Lidar guard distances (m), the two profiles of the old base panel. Passed to run_base_teleop.sh.
@@ -1116,8 +1142,7 @@ class Robot:
         self._bridge_send(side, self.leader_deg)
 
     def wave(self, side: str, who: str) -> tuple[bool, str]:
-        """A hello from the arm's current pose (wave_target): wrist and shoulder swing, gripper opens and
-        closes, back to start. Lift the arm by hand and press Hold first for a big wave."""
+        """The hello (hello_target): into the hello pose, wave, back to where the arm was."""
         if side not in ("right", "left"):
             return False, "Wave one arm at a time."
         if self._wave_thread and self._wave_thread.is_alive():
@@ -1150,9 +1175,9 @@ class Robot:
             t0 = time.monotonic()
             while not self._wave_stop.is_set():
                 t = time.monotonic() - t0
-                tgt = wave_target(start, t)
+                tgt = hello_target(start, t)
                 if tgt is None:
-                    if t > WAVE["period"] * WAVE["cycles"] + settle:
+                    if t > WAVE["period"] * WAVE["cycles"] + 2 * HELLO_MOVE_S + settle:
                         break
                     tgt = start                                # hold the start pose while the motors settle
                 if not self.mock:
