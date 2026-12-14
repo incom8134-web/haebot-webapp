@@ -703,6 +703,16 @@ def test_follow_offsets_shift_one_arm_without_a_jump_at_the_seam():
     assert apply_offsets(tgt, {}) == tgt
 
 
+def test_follow_offsets_can_turn_a_joint_round():
+    """14 Dec 2026: the grey arm's wrist counts the other way round, so leader up must be arm up."""
+    from robot_server.leadermath import apply_offsets
+    tgt = {"wrist_flex": -30.0, "elbow_flex": 96.0, "gripper": 5.0}
+    out = apply_offsets(tgt, {"wrist_flex": {"scale": -1}, "gripper": {"scale": -1}})
+    assert out == {"wrist_flex": 30.0, "elbow_flex": 96.0, "gripper": 5.0}          # gripper never touched
+    assert apply_offsets(tgt, {"wrist_flex": {"scale": -1, "offset": 10}})["wrist_flex"] == 40.0
+    assert apply_offsets(tgt, {"wrist_flex": {"offset": 123}})["wrist_flex"] == 93.0  # same as a plain number
+
+
 def test_a_reversed_leader_joint_is_turned_round():
     """24 Nov 2026: the yellow leader's shoulder counts the other way round (drive_mode 1 in its file)."""
     from robot_server.robot import JOINTS, leader_to_target

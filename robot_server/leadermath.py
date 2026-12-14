@@ -24,9 +24,12 @@ def leader_to_target(cal: dict, raw: list) -> dict:
 def apply_offsets(target: dict, offsets: dict) -> dict:
     """Shift some joints of one follower arm, in degrees, kept in -180..180 (no jump at the seam).
     Arms calibrated in different ways read the same pose with different numbers; the offset maps
-    the leader's number to this arm's number for the same pose. The gripper is never shifted."""
+    the leader's number to this arm's number for the same pose. The gripper is never shifted.
+    A joint can also be turned round: {"scale": -1, "offset": d} (14 Dec 2026: the grey arm's wrist
+    motor counts the other way round from the leaders and the black arm)."""
     out = dict(target)
     for j, d in offsets.items():
         if j in out and j != "gripper":
-            out[j] = round((out[j] + float(d) + 180.0) % 360.0 - 180.0, 2)
+            s, o = (float(d.get("scale", 1.0)), float(d.get("offset", 0.0))) if isinstance(d, dict) else (1.0, float(d))
+            out[j] = round((out[j] * s + o + 180.0) % 360.0 - 180.0, 2)
     return out
