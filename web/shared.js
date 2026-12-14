@@ -48,6 +48,12 @@
 
   /* Known English server lines, shown in the page language. Unknown text is left as the server sent it.
      The English strings the tests look for are unchanged on the server. */
+  /* "Right arm board restarted." The leaders by their colour: grey = right leader, yellow = left leader. */
+  function boardText(code, role) {
+    const part = t(role.endsWith("leader") ? "su.f." + role : "su.role." + role);
+    return t("board." + code, { part });
+  }
+
   function serverText(msg) {
     const s = String(msg ?? "");
     const wait = /^Too many wrong PINs\. Wait (\d+)/.exec(s);
@@ -74,6 +80,8 @@
     if (miss) return t("skill.missing", { files: miss[1] });
     const busy = /^CAM_BUSY:(.*)$/.exec(s);
     if (busy) return t("skill.cambusy", { cam: busy[1] });
+    const board = /^BOARD_(RESTARTED|MOVE_PORT|NO_HELPER):(\w+)$/.exec(s);   // a hung servo board (board_fix.py)
+    if (board) return boardText(board[1], board[2]);
     for (const [re, key] of rules) if (re.test(s)) return t(key);
     const who = /^(.*) is in control\.$/.exec(s);
     if (who) return t("err.busy", { name: who[1] });
@@ -357,5 +365,5 @@
     img.src = `/camera/${encodeURIComponent(key)}.mjpg?t=${now}`;
   }
 
-  window.Kiro = { cameraFrame, renderLink, esc, deviceName, typing, interactive, httpsUrl, serverText, holdButton, confirmSend, connect, bindEstop, bindKeys, bindLogin, renderBattery };
+  window.Kiro = { cameraFrame, renderLink, esc, deviceName, typing, interactive, httpsUrl, serverText, boardText, holdButton, confirmSend, connect, bindEstop, bindKeys, bindLogin, renderBattery };
 })();

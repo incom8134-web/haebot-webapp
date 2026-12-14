@@ -795,6 +795,27 @@ img.su-snap.empty { visibility: hidden; }
   .su-num { font-size: 22px; }
 }
 
+/* Robot setup: a board or camera plugged in without a name (plug in and click) */
+.su-found { margin: 0 0 10px; border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.su-new { display: flex; gap: 14px; align-items: flex-start; padding: 12px 0; border-top: 1px solid var(--line); }
+.su-found > .head + .su-new { border-top: 0; padding-top: 4px; }
+.su-new > .grow { display: grid; gap: 8px; min-width: 0; }
+.su-new > .grow > .small { display: block; }
+.su-new .row { gap: 10px; flex-wrap: wrap; }
+.su-new .su-motors span { width: 24px; height: 24px; font-size: 11px; }
+.su-new-i { display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--r-sm); background: var(--accent-soft); color: var(--accent); font-size: 20px; flex: none; }
+.su-new.attn { align-items: center; }
+.su-new.attn .su-new-i { background: var(--warn-soft); color: var(--warn); }
+.su-new-pic { position: relative; width: 168px; flex: none; }
+.su-new-pic .iconbtn { position: absolute; right: 4px; bottom: 4px; min-width: 36px; min-height: 36px; height: 36px; padding: 0; background: var(--raise); }
+.su-new-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+@media (max-width: 720px) {
+  .su-new { flex-wrap: wrap; }
+  .su-new-i { display: none; }
+  .su-new-pic { width: 100%; }
+  .su-new > .grow { flex-basis: 100%; }
+}
+
 /* Robot setup: parts, the plug-in session, camera slots */
 .su-parts { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
 .su-part { display: grid; gap: 10px; align-content: start; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel); }

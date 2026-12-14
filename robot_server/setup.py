@@ -9,6 +9,7 @@ Only the unlocked engineer reaches this (main.py ENGINEER_ACTIONS).
 """
 from __future__ import annotations
 
+import glob
 import json
 import logging
 import os
@@ -51,12 +52,15 @@ class RobotSetup:
         self.spin: tuple[str, float] | None = None   # (wheel board, start time) of the last wheel test: E-STOP checks it
         self._lock = threading.Lock()
         self._mock_q: queue.Queue | None = None
+        self.watch = sl.PlugWatch()            # a USB device plugged in or out: scan again by itself
 
     # ---------------------------------------------------------------- view
     def snapshot(self) -> dict:
         self._cfg_check()
+        self._watch()
         job = self.r.jobs.get(CALIB_JOB)
-        return {"scan": self.scan, "busy": self.busy, "cfg": self.cfg, "last": self.last, "jog": self.jog,
+        return {"scan": self.scan, "found": sl.found(self.scan) if self.scan else [],
+                "busy": self.busy, "cfg": self.cfg, "last": self.last, "jog": self.jog,
                 "wheels": sl.WHEELS, "wheel_order": sl.WHEEL_ORDER, "targets": {"arm": sl.cfg_targets("arm"), "wheels": sl.cfg_targets("wheels")},
                 "mock": self.mock,
                 "calib": {"files": {r: self._calib_file_info(r) for r in sl.ARM_ROLES},
@@ -162,24 +166,62 @@ class RobotSetup:
             raise Refuse((p.stderr.strip().splitlines() or ["setup tool failed"])[-1][:160])
         res = json.loads(line[7:])
         if not res.get("ok"):
+            log.warning("setup tool %s: %s %s", args[0], res.get("msg"), p.stderr.strip()[-400:])
             raise Refuse(res.get("msg") or "FAILED")
         return res
 
     def _scan(self) -> None:
         if self.r.jobs.running(MOVE_JOB) or self.r.jobs.running(CFG_JOB):
             raise Refuse("SETUP_BUSY")
-        res = self._tool("scan")
+        sig, res = self._usb_sig(), None
+        try:
+            res = self._tool("scan")
+        finally:                               # also after a failure: a stuck board is not scanned again and again
+            self.watch.scanned(sig, time.time(), bool(res) and sl.unread_new(res))
         res.pop("ok", None)
         self.scan = {**res, "t": time.time()}
 
+    def _usb_sig(self) -> tuple:
+        """Which serial boards and cameras are plugged in, and where: cheap enough to read every second."""
+        if self.mock:
+            return ()
+        nodes = glob.glob("/sys/class/tty/ttyACM*") + glob.glob("/sys/class/tty/ttyUSB*") + glob.glob("/sys/class/video4linux/video*")
+        return tuple(sorted(os.path.realpath(n) for n in nodes))
+
+    def _watch(self) -> None:
+        """Plug in and click: once the Robot setup page has scanned, a board or camera plugged in or out makes a
+        new scan by itself (read only), so the page can show "New board found" without pressing Scan."""
+        if self.mock or self.scan is None or self._lock.locked() or any(self.r.jobs.running(j) for j in (MOVE_JOB, CFG_JOB, CALIB_JOB)):
+            return
+        if self.watch.due(self._usb_sig(), time.time()):
+            threading.Thread(target=self._auto_scan, daemon=True).start()
+
+    def _auto_scan(self) -> None:
+        if not self._lock.acquire(blocking=False):
+            return
+        self.busy = {"cmd": "scan", "what": "auto"}
+        try:
+            self._scan()
+        except Refuse as e:
+            log.info("setup: scan after a USB change: %s", e)
+        except Exception:  # noqa: BLE001
+            log.exception("setup: scan after a USB change")
+        finally:
+            self.busy = None
+            self._lock.release()
+
     def _register(self, role: str, dev: str) -> None:
-        """Name a device through the old registration program, then apply (no password: its root helper)."""
+        """Name a device through the old registration program, then apply (no password: its root helper).
+        Wrist cameras of one model all report the same serial, so a camera never takes over another camera's
+        name because of it (--twin): they are told apart by USB port. setup_tool.py apply keeps old names whose
+        device is gone exactly as they are instead of refusing like the program's own --apply."""
         if self.mock:
             self._mock_register(role, dev)
             return
         if not dev.startswith("/dev/"):
             raise Refuse("BAD_ARGS")
-        self._registration([["--assign", role, dev, "--yes"], ["--apply"]])
+        self._registration([["--assign", role, dev, "--yes"] + (["--twin"] if role in sl.CAM_ROLES else [])])
+        self._tool("apply", timeout=90)
         time.sleep(1.0)        # udev makes the new /dev/so101_* link
         self._scan()
 
@@ -205,7 +247,8 @@ class RobotSetup:
             for k in gone:
                 self.scan["roles"][k] = {"state": "none", "dev": None, "registered": False}
             return {"removed": gone}
-        self._registration([["--remove", k] for k in gone] + [["--apply"]])
+        self._registration([["--remove", k] for k in gone])
+        self._tool("apply", timeout=90)
         self._scan()
         return {"removed": gone}
 

@@ -143,6 +143,34 @@ ls -l /usr/local/sbin/kiro-gemini-rebind && sudo -n -l /usr/local/sbin/kiro-gemi
 
 The helper refuses to run while the Orbbec ROS node (`component_container`, the camera viewer or the driving stack) is running: stop it first. It never touches any USB device except the one with vendor id `2bc5`.
 
+## 6c. Restart a hung servo board by itself (optional, sudo)
+
+Sometimes a servo board behind the USB hub hangs: the page says "The arm did not answer" and copy mode will not start, although the cables look fine. Pulling the board's USB cable out and back in fixes it. This small helper lets the server do that in software: when a board does not answer, the server finds the board that hangs, switches its USB off and on once, and tries again. The page then says "Right arm board restarted". If the board still does not answer, the page tells you to move its USB cable to a port on the Jetson itself, not the hub.
+
+Nothing moves when a board is restarted. The motors keep their power, so an arm that holds a pose keeps holding it.
+
+Install the helper. It must belong to root, or anyone could edit what runs as root:
+
+```bash
+sudo install -o root -g root -m 755 ~/Desktop/kiro-webapp/deploy/kiro-board-replug /usr/local/sbin/kiro-board-replug
+```
+
+Allow the server to run it without a password, only with the five board names (right_follower, left_follower, right_leader, left_leader, base):
+
+```bash
+sed "s/YOUR_USER/$USER/" ~/Desktop/kiro-webapp/deploy/kiro-board.sudoers | sudo tee /etc/sudoers.d/kiro-board >/dev/null && sudo chmod 440 /etc/sudoers.d/kiro-board && sudo visudo -c
+```
+
+`visudo -c` must say `parsed OK` for every file. If it complains, remove the file at once (`sudo rm /etc/sudoers.d/kiro-board`), because a broken sudoers file can lock you out of sudo.
+
+Check both parts. The first line must show `-rwxr-xr-x 1 root root`. The second must print the helper's path and must not ask for a password:
+
+```bash
+ls -l /usr/local/sbin/kiro-board-replug && sudo -n -l /usr/local/sbin/kiro-board-replug right_follower
+```
+
+The helper only touches the USB device behind `/dev/so101_<name>`, and only if it is a servo board (USB id `1a86:55d3`, never a hub). The server never restarts a board that a running program is using, and a board that hangs again within 5 minutes is not restarted again (then move its cable).
+
 ## 7. Start at power-on (sudo)
 
 Put the settings (and the PIN) in a file only root can read:
@@ -182,3 +210,5 @@ The base is not started at power-on. The operator presses **Start base** on the 
 | `kiro-shutdown.sudoers` | Lets the page shut down or restart the Jetson |
 | `kiro-gemini-rebind` | Root helper: re-plugs the top camera's USB device in software (step 6b) |
 | `kiro-camera.sudoers` | Lets the page run that one helper without a password |
+| `kiro-board-replug` | Root helper: re-plugs one hung servo board's USB in software (step 6c) |
+| `kiro-board.sudoers` | Lets the server run that helper without a password, with a board name only |

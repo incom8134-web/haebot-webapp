@@ -35,7 +35,8 @@ from pathlib import Path
 from .battery import BatteryMonitor, motor_volts
 from .camera import Camera, find_cameras, repair_top
 from .config import Config
-from .leadermath import JOINTS, leader_to_target
+from . import board_fix
+from .leadermath import JOINTS, leader_to_target, pick_leader
 from .jobs import Jobs, JobSpec
 from .lidar_setup import LidarSetup, Result, bin_start, env_get, env_update, mask_str, parse_mask
 from .recorder import Recorder
@@ -227,11 +228,16 @@ class Robot:
         self.bridge_side: str | None = None
         self.bridge_mode: str | None = None
         self.leader_cals: dict = {}  # leader calibration per side ("right", "left") of the laptop leader arms
+        self.leader_of: dict[str, str] = {}  # job (teleop_right, relay...) -> the Jetson leader it reads: "right" grey, "left" yellow
         self.leader_rx, self.leader_last, self.leader_deg = 0, 0.0, None
         self._seq = 0
         self._udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._wave_stop = threading.Event()
         self._probe_quiet_until = 0.0   # a probe that hung on a stuck USB board pauses the probes (bus_lock stays free)
+        self.board_fix: dict | None = None   # the last hung servo board and what was done: {"role", "code", "t"} (board_fix.py)
+        self._replug_t: dict[str, float] = {}
+        self._fix_said: dict[str, tuple[str, float]] = {}
+        self._fix_lock = threading.Lock()
         self._wave_thread: threading.Thread | None = None
         self._estop_lock = threading.Lock()
         self._fold_cancel = threading.Event()  # set = the pending fold-home after an E-STOP is cancelled
@@ -311,6 +317,40 @@ class Robot:
         if self.mock:
             return []
         return [k for k in keys if not os.path.exists(PORT[k])]
+
+    def fix_boards(self, roles: list[str], who: str) -> dict[str, str]:
+        """Hung servo boards among `roles` that no program uses are re-plugged once in software (board_fix.py,
+        root helper of deploy/README.md 6c). Returns role -> code (RESTARTED, MOVE_PORT, NO_HELPER) for the
+        boards that hung. Never moves anything; never touches a port a running program holds."""
+        if self.mock or not self._fix_lock.acquire(blocking=False):
+            return {}
+        out: dict[str, str] = {}
+        try:
+            for role in roles:
+                dev = PORT[role]
+                free = lambda dev=dev: not self.jobs.busy(frozenset({dev}))  # noqa: E731
+                if not free():
+                    continue
+                now = time.monotonic()
+                code, detail, tried = board_fix.fix(role, dev, self._replug_t.get(role), now, free)
+                if tried:
+                    self._replug_t[role] = now
+                if code is None:
+                    continue
+                out[role] = code
+                said = self._fix_said.get(role)
+                if not said or said[0] != code or now - said[1] > board_fix.AGAIN_S:   # say it once, not every minute
+                    self._fix_said[role] = (code, now)
+                    self.board_fix = {"role": role, "code": code, "t": time.time()}
+                    self.event(who, f"{role} board hung: {code} {detail}".strip())
+                log.warning("%s board hung: %s %s", role, code, detail)
+        finally:
+            self._fix_lock.release()
+        return out
+
+    def leaders_plugged(self) -> dict[str, bool]:
+        """Leader arms plugged into the Jetson, by their /dev/so101_* name (it follows the board, any USB port)."""
+        return {s: self.mock or os.path.exists(PORT[f"{s}_leader"]) for s in ("right", "left")}
 
     def _start(self, name: str, spec: JobSpec, who: str) -> tuple[bool, str]:
         serial = any(u.startswith("/dev/so101") for u in spec.uses)
@@ -577,7 +617,9 @@ class Robot:
         why = self._arm_ok(side)
         if why:
             return False, why
-        keys = [f"{s}_{r}" for s in _sides(side) for r in ("follower", "leader")]
+        # One arm: its own leader, or the other one when only that is plugged in (the user swaps them on one cable)
+        lead = side if side == "both" else (pick_leader(side, self.leaders_plugged()) or side)
+        keys = [f"{s}_follower" for s in _sides(side)] + [f"{s}_leader" for s in _sides(lead)]
         missing = self._missing(keys)
         if missing:
             return False, "Not connected: " + ", ".join(missing)
@@ -588,7 +630,7 @@ class Robot:
                     f"--teleop.left_arm_config.port={PORT['left_leader']}", f"--teleop.right_arm_config.port={PORT['right_leader']}"]
         else:
             args = ["--robot.type=so101_follower", f"--robot.port={PORT[side + '_follower']}", f"--robot.id={side}_follower",
-                    "--teleop.type=so101_leader", f"--teleop.port={PORT[side + '_leader']}", f"--teleop.id={side}_leader"]
+                    "--teleop.type=so101_leader", f"--teleop.port={PORT[lead + '_leader']}", f"--teleop.id={lead}_leader"]
         # through teleop_runner.py: LeRobot plus reversed joints in degrees (the yellow leader's shoulder)
         cmd = self._mock_cmd(f"teleop {side}") if self.mock else [str(self.venv / "bin" / "python"), str(HERE / "teleop_runner.py"), *args]
         uses = frozenset(PORT[k] for k in keys)
@@ -601,8 +643,11 @@ class Robot:
         if why:
             log.warning("%s: %s", who, why)
             return False, why
-        return self._start(name, JobSpec(cmd, uses, cwd=str(self.so101) if not self.mock else None,
-                                         env=self._venv_env(), label=f"teleop {side}", stop_wait=8.0), who)
+        ok, msg = self._start(name, JobSpec(cmd, uses, cwd=str(self.so101) if not self.mock else None, env=self._venv_env(),
+                                            label=f"teleop {side}" + (f" ({lead} leader)" if lead != side else ""), stop_wait=8.0), who)
+        if ok and side != "both":
+            self.leader_of[name] = lead
+        return ok, msg
 
     # ------------------------------------------------------------ arm poses
     def arm(self, side: str, action: str, who: str) -> tuple[bool, str]:
@@ -1004,9 +1049,10 @@ class Robot:
             self.leader_rx, self.leader_last = 0, 0.0
         return ok, msg
 
-    def _sync_goals(self, ports: list[str]) -> str | None:
+    def _sync_goals(self, ports: list[str], retry: bool = True) -> str | None:
         """Targets = current positions before the bridge switches the motors on (servo_sync.py): after a
-        power cut or a recalibration a stale target makes the arm flip. None = done, else why not to start."""
+        power cut or a recalibration a stale target makes the arm flip. None = done, else why not to start.
+        A board that hangs is re-plugged once in software and the sync is tried again (board_fix.py)."""
         if self.mock:
             return None
         if not self.bus_lock.acquire(timeout=20):   # a probe takes up to 8 s
@@ -1014,9 +1060,15 @@ class Robot:
         try:
             r = subprocess.run([sys.executable, str(HERE / "servo_sync.py"), *ports], capture_output=True, text=True, timeout=15)
         except subprocess.TimeoutExpired:
-            return "The arm did not answer. Check its power and cables."
+            r = None
         finally:
             self.bus_lock.release()
+        if r is None:
+            fixed = self.fix_boards([k for k, v in PORT.items() if v in ports], "server")
+            if retry and fixed and all(c == "RESTARTED" for c in fixed.values()):
+                return self._sync_goals(ports, retry=False)
+            bad = next((f"BOARD_{c}:{k}" for k, c in fixed.items() if c != "RESTARTED"), None)
+            return bad or "The arm did not answer. Check its power and cables."
         try:
             res = json.loads(r.stdout.strip().splitlines()[-1])
         except (ValueError, IndexError):
@@ -1091,10 +1143,9 @@ class Robot:
             if self.bridge_mode == "follow" and self.jobs.running("bridge"):
                 return self._stop_job("bridge", who)
             return ok, msg
-        leader = next((s for s in ("right", "left") if os.path.exists(PORT[f"{s}_leader"])), None)
-        if leader is None and not self.mock:
+        leader = pick_leader("right", self.leaders_plugged())   # grey first, else the yellow one
+        if leader is None:
             return False, "No leader arm is plugged into the Jetson."
-        leader = leader or "right"
         f = HF_CALIB / "teleoperators" / "so_leader" / f"{leader}_leader.json"
         if not self.mock:
             try:
@@ -1117,6 +1168,7 @@ class Robot:
         if not ok:
             self._stop_job("bridge", who)
             return ok, msg
+        self.leader_of["relay"] = leader
         return True, "Both arms follow the leader arm."
 
     def _follow_watch(self) -> None:
@@ -1501,6 +1553,8 @@ class Robot:
                 # bus_lock, and then the other arm cannot start either. Pause the probes for a minute.
                 self._probe_quiet_until = time.monotonic() + 60
                 log.warning("servo probe timed out (a USB board is not answering); probes paused for 60 s")
+                # find the board that hangs and re-plug it (in the background: the lock is free meanwhile)
+                threading.Thread(target=self.fix_boards, args=([k for k in PORT if k not in skip], "server"), daemon=True).start()
                 return {"_error": str(e)[:80]}
             except ValueError as e:
                 return {"_error": str(e)[:80]}
@@ -1573,6 +1627,8 @@ class Robot:
             "events": list(self.events)[-20:],
             "obstacle_stop": self.obstacle_stop_on(), "lidar_measured": bool(parse_mask(env_get(self._lidar_env_text(), "LIDAR_MASK"))), "wheels": self.base_wheels(), "base_guard": self.base_guard(),
             "stops": self.stops(),
+            "leaders": self.leaders_plugged(), "board_fix": self.board_fix,
+            "leader_of": {k: v for k, v in self.leader_of.items() if self.jobs.running(k)},   # which leader a running job reads
             "bridge": {"running": self.jobs.running("bridge"), "side": self.bridge_side, "mode": self.bridge_mode,
                        "state": (self._bridge_status() or {}).get("state"), "rx": self.leader_rx,
                        "fresh": time.monotonic() - self.leader_last < 0.5 if self.leader_last else False},

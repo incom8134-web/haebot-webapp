@@ -5,13 +5,14 @@
  * Makes a new robot usable without typing serial numbers. Parts (right arm, left arm, wheels, leader arms):
  * press Set up, plug the motor cables in one at a time, each new motor gets its number; skip what is not
  * there yet and add it later. Then the three cameras, the lidar (with its on / off switch) and the arm
- * calibration. The server does the work (robot_server/setup.py); this page shows its "setup" values and
+ * calibration. A board or camera plugged in without a name shows up at the top ("New board found"): one
+ * click names it (plug in and click, setup_logic.found). The server does the work (robot_server/setup.py); this page shows its "setup" values and
  * sends {t: "setup", cmd}. Locked until this page has control (same sign-in as Training).
  */
 const $ = (id) => document.getElementById(id);
 const esc = (s) => Kiro.esc(s);
 
-const st = { open: false, server: null, robot: null, studio: null, at: 0, rtt: null, seenT: null, snapT: {}, pick: null };
+const st = { open: false, server: null, robot: null, studio: null, at: 0, rtt: null, seenT: null, snapT: {}, pick: null, later: new Set() };
 try { st.leaders = localStorage.getItem("kiro-setup-leaders") === "1"; } catch (e) { st.leaders = false; }
 const isOperator = () => !!st.server && st.server.you.role === "operator";
 const isEngineer = () => !!st.server && !!st.server.you.engineer;
@@ -40,7 +41,11 @@ function connect() {
         if (was && !isEngineer()) relock();
         renderTop(); renderLock();
         if (isEngineer() && S()) renderLidarDev();         // the obstacle stop switch follows the server
-      } else if (m.t === "robot") { st.robot = m; renderTop(); if (isEngineer() && S()) renderLidarDev(); }
+      } else if (m.t === "robot") {
+        const fix = m.board_fix, prev = st.robot;   // a hung servo board was re-plugged (board_fix.py): say it once
+        st.robot = m; renderTop(); if (isEngineer() && S()) renderLidarDev();
+        if (fix && prev && (prev.board_fix || {}).t !== fix.t) toast(Kiro.boardText(fix.code, fix.role), fix.code !== "RESTARTED");
+      }
       else if (m.t === "studio") {
         if (!isEngineer()) return;
         const first = !st.studio;
@@ -60,7 +65,7 @@ function connect() {
 
 function relock() {
   st.studio = null;
-  for (const id of ["su-cfg", "su-part-list", "su-cam-list", "su-pick", "su-calib-list", "su-lidar-dev"]) {
+  for (const id of ["su-found", "su-cfg", "su-part-list", "su-cam-list", "su-pick", "su-calib-list", "su-lidar-dev"]) {
     const el = $(id); el.innerHTML = ""; delete el.dataset.html;
   }
 }
@@ -100,7 +105,7 @@ function announce() {
   if (!L.ok) { toast(errText(L.msg), true); return; }
   const d = L.data || {};
   const say = {
-    register: () => t("su.n.named", { role: roleName(d.role) }),
+    register: () => t("su.n.named", { role: d.role.endsWith("leader") ? t(CHOICE[d.role]) : roleName(d.role) }),   // "Grey leader named"
     spin: () => t("su.n.spin", { id: d.id }),
     jog: () => t("su.n.jog"),
     forget: () => t("su.n.forget", { n: (d.removed || []).length }),
@@ -204,7 +209,8 @@ $("setup").addEventListener("click", (e) => {
   else if (d.act === "pick_close") { st.pick = null; renderCams(); }
   else if (d.act === "register") { st.pick = null; act("register", { role: d.role, dev: d.dev }); }
   else if (d.act === "calibrate") act("calibrate", { role: d.role }, t("su.ask.calib", { role: roleName(d.role) }));
-  else if (d.act === "snap") { st.snapT[d.dev] = Date.now(); delete $("su-cam-list").dataset.html; renderCams(); }
+  else if (d.act === "snap") { st.snapT[d.dev] = Date.now(); delete $("su-cam-list").dataset.html; renderCams(); renderFound(); }
+  else if (d.act === "later") { st.later.add(d.dev); renderFound(); }
 });
 $("su-cal-next").addEventListener("click", () => send({ t: "setup", cmd: "calib_next" }));
 $("su-cal-stop").addEventListener("click", () => send({ t: "setup", cmd: "calib_stop" }));
@@ -270,6 +276,40 @@ function renderParts() {
   $("su-leaders").textContent = t(st.leaders ? "su.leader.hide" : "su.leader.add");
   const ready = ["right_follower", "left_follower", "base"].filter((r) => scan() && part(r).done).length;
   chip("su-parts-st", ready === 3, ready === 3 ? t("su.st.ok") : t("su.st.of", { n: ready, of: 3 }));
+}
+
+/* Plug in and click: every board or camera that is plugged in and has no working name yet, with its
+   choices. One click names it (the server's "register": the old registration program, no password).
+   A board that sends back every byte is shown as faulty, never as a new arm (setup_tool.py refuses it). */
+const CHOICE = { right_leader: "su.f.right_leader", left_leader: "su.f.left_leader", right_follower: "su.role.right_follower",
+  left_follower: "su.role.left_follower", base: "su.role.base", cam_right_wrist: "su.f.right_hand", cam_left_wrist: "su.f.left_hand" };
+function renderFound() {
+  const items = (S().found || []).filter((f) => !st.later.has(f.dev));
+  const later = (f) => `<button class="linkbtn" type="button" data-act="later" data-dev="${esc(f.dev)}">${esc(t("su.c.later"))}</button>`;
+  const html = items.map((f) => {
+    if (f.what === "faulty" || f.what === "check") {
+      const text = f.what === "faulty" ? t("su.b.echo", { port: f.port })
+        : t(["empty", "error"].includes(f.code) ? "su.f.check." + f.code : "su.f.check.setup", { port: f.port });
+      return `<div class="su-new attn"><span class="su-new-i" aria-hidden="true"><i class="ri-error-warning-line"></i></span>
+        <div class="grow"><b>${esc(t(f.what === "faulty" ? "su.f.faulty" : "su.f.board"))}</b><span class="small">${esc(text)}</span></div>${later(f)}</div>`;
+    }
+    const cam = f.what === "camera";
+    const btns = f.roles.map((r) => {
+      const taken = f.taken.includes(r);
+      return `<button class="btn${f.named === r ? " primary" : ""}" type="button" data-act="register" data-role="${r}" data-dev="${esc(f.dev)}"${taken ? ` title="${esc(t("su.f.taken"))}"` : ""}${dis(taken)}>${esc(t(CHOICE[r]))}</button>`;
+    }).join("");
+    const motors = cam ? "" : f.roles.includes("base") ? f.ids.join(" ")
+      : `<span class="su-motors">${[1, 2, 3, 4, 5, 6].map((i) => `<span class="${f.ids.includes(i) ? "on" : ""}" title="${esc(t("su.j." + i))}">${i}</span>`).join("")}</span>`;
+    const pic = cam ? `<div class="su-new-pic">${camPic(f.dev)}<button class="iconbtn" type="button" data-act="snap" data-dev="${esc(f.dev)}" title="${esc(t("su.c.refresh"))}" aria-label="${esc(t("su.c.refresh"))}"><i class="ri-refresh-line"></i></button></div>`
+      : `<span class="su-new-i" aria-hidden="true"><i class="ri-plug-line"></i></span>`;
+    const ask = f.named ? t("su.f.pending", { role: t(CHOICE[f.named] || "su.role." + f.named) }) : t(cam ? "su.f.which.camera" : "su.f.which.board");
+    return `<div class="su-new">${pic}<div class="grow">
+      <div class="row"><b>${esc(t(cam ? "su.f.camera" : "su.f.board"))}</b><span class="small mute">${esc(t("su.b.port", { port: f.port }))}</span>${motors}</div>
+      <span class="small">${esc(ask)}</span>
+      <div class="su-new-acts">${btns}<span class="grow"></span>${later(f)}</div></div></div>`;
+  }).join("");
+  $("su-found").hidden = !html;
+  put("su-found", html ? `<div class="row head"><h3><i class="ri-plug-line"></i><span>${esc(t("su.f.title"))}</span></h3></div>${html}` : "");
 }
 
 /* The plug-in session: one big instruction at a time. */
@@ -408,7 +448,7 @@ function renderNav() {
 
 function renderSetup() {
   if (!isEngineer() || !S()) return;
-  renderCfg(); renderParts(); renderCams(); renderLidarDev(); renderLidar(); renderCalib(); renderNav();
+  renderFound(); renderCfg(); renderParts(); renderCams(); renderLidarDev(); renderLidar(); renderCalib(); renderNav();
   $("su-scan").disabled = blocked();
   $("su-forget").disabled = blocked();
 }
