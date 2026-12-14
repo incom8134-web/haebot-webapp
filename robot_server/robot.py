@@ -54,6 +54,26 @@ PORT = {
     "base": "/dev/so101_base",
 }
 SIDES = ("right", "left", "both")
+# The hello wave (event demo): from the arm's current pose. Swings ease in over the first cycle and
+# out over the last one, so the arm starts and ends where it was. Degrees, gripper 0-100; the
+# bridge still clamps every target to the calibrated limits.
+WAVE = {"period": 1.3, "cycles": 5, "wrist_flex": 30.0, "shoulder_pan": 10.0, "gripper": 30.0}
+
+
+def wave_target(start: dict, t: float) -> dict | None:
+    """Joint targets t seconds into the wave, or None when it is over. start = the pose it began in."""
+    period, cycles = WAVE["period"], WAVE["cycles"]
+    total = period * cycles
+    if t >= total:
+        return None
+    ramp = min(1.0, t / period, (total - t) / period)
+    env = ramp * ramp * (3 - 2 * ramp)                     # smoothstep: no jerk at the start or the end
+    a = env * math.sin(2 * math.pi * t / period)
+    tgt = dict(start)
+    tgt["wrist_flex"] = start["wrist_flex"] + WAVE["wrist_flex"] * a
+    tgt["shoulder_pan"] = start["shoulder_pan"] + WAVE["shoulder_pan"] * a
+    tgt["gripper"] = max(0.0, min(100.0, start["gripper"] + WAVE["gripper"] * a))
+    return tgt
 ARM_ACTIONS = {"fold": "--tuck", "hold": "--hold", "release": "--release"}
 ROS_SETUP = "unset PYTHONPATH; source /opt/ros/jazzy/setup.bash; source \"$HOME/ros2_ws/install/setup.bash\"; "
 # Lidar guard distances (m), the two profiles of the old base panel. Passed to run_base_teleop.sh.
@@ -1096,7 +1116,10 @@ class Robot:
         self._bridge_send(side, self.leader_deg)
 
     def wave(self, side: str, who: str) -> tuple[bool, str]:
-        """A small hello from the arm's current pose: wrist waves, gripper opens and closes, back to start."""
+        """A hello from the arm's current pose (wave_target): wrist and shoulder swing, gripper opens and
+        closes, back to start. Lift the arm by hand and press Hold first for a big wave."""
+        if side not in ("right", "left"):
+            return False, "Wave one arm at a time."
         if self._wave_thread and self._wave_thread.is_alive():
             return False, "Already waving."
         ok, msg = self._bridge_start(side, "wave", who)
@@ -1123,16 +1146,15 @@ class Robot:
             if start is None:
                 self.event(who, "wave: the arm did not answer")
                 return
-            period, cycles, rate = 1.6, 3, 30.0
+            rate, settle = 30.0, 1.0
             t0 = time.monotonic()
             while not self._wave_stop.is_set():
                 t = time.monotonic() - t0
-                if t > period * cycles + 1.2:
-                    break
-                a = math.sin(2 * math.pi * t / period) if t < period * cycles else 0.0
-                tgt = dict(start)
-                tgt["wrist_flex"] = start["wrist_flex"] + 20.0 * a
-                tgt["gripper"] = max(0.0, min(100.0, start["gripper"] + 25.0 * a))
+                tgt = wave_target(start, t)
+                if tgt is None:
+                    if t > WAVE["period"] * WAVE["cycles"] + settle:
+                        break
+                    tgt = start                                # hold the start pose while the motors settle
                 if not self.mock:
                     self._bridge_send(side, tgt)
                 time.sleep(1.0 / rate)
