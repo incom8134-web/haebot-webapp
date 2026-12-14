@@ -4,11 +4,20 @@ the top of its range while every other arm rests at the bottom, so the green arm
 overloaded. apply() makes degrees honour drive_mode, for the leader (reading) and the follower (writing).
 It changes nothing for joints with drive_mode 0, i.e. every other arm.
 
+apply(args) also maps each leader's reading onto the arm it drives with that arm's entry in follow_offsets.json,
+the same as copy mode (14 Dec 2026: the grey arm's wrist counts the other way round). The arm then gets its own
+numbers, so datasets, playback and the fold / wave poses stay in the arm's own numbers.
+
 Used by teleop_runner.py and record_runner.py, inside LeRobot's own Python."""
 from __future__ import annotations
 
 import json
 from pathlib import Path
+
+try:
+    from robot_server.leadermath import follow_joint, leader_follows, load_offsets
+except ImportError:  # started as a script inside LeRobot's Python: this folder is on sys.path
+    from leadermath import follow_joint, leader_follows, load_offsets
 
 
 TUNE = Path("~/.config/kiro-webapp/leader_tune.json").expanduser()
@@ -29,10 +38,15 @@ def load_tune(path: Path = TUNE) -> dict:
         return {}
 
 
-def apply() -> None:
+def apply(args: list | None = None) -> None:
+    """args: the lerobot-teleoperate / lerobot-record command line (which leader drives which arm)."""
     from lerobot.motors.motors_bus import MotorNormMode, SerialMotorsBus
 
     tune = load_tune()
+    offsets = load_offsets()
+    follow = {port: offsets[arm] for port, arm in leader_follows(args or []).items() if offsets.get(arm)}
+    for port, joints in follow.items():
+        print(f"leader {port} -> its arm's numbers: {joints} (follow_offsets.json)", flush=True)
 
     if getattr(SerialMotorsBus, "_kiro_drive_mode", False):
         return
@@ -49,11 +63,18 @@ def apply() -> None:
             return 1.0, 0.0
         return tune.get(str(getattr(bus, "port", "")), {}).get(motor, (1.0, 0.0))
 
+    def followed(bus, id_, v: float) -> float:  # leaders are only read, so there is no way back in _unnormalize
+        motor = bus._id_to_name(id_)
+        d = follow.get(str(getattr(bus, "port", "")), {}).get(motor)
+        if d is None or motor == "gripper" or bus.motors[motor].norm_mode is not MotorNormMode.DEGREES:
+            return v
+        return follow_joint(v, d)
+
     def _normalize(self, ids_values):
         out = {}
         for i, v in orig_norm(self, ids_values).items():
             sc, off = tuned(self, i)
-            out[i] = (-v if reversed_deg(self, i) else v) * sc + off
+            out[i] = followed(self, i, (-v if reversed_deg(self, i) else v) * sc + off)
         return out
 
     def _unnormalize(self, ids_values):

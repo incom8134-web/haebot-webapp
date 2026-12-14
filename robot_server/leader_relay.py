@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from robot_server.leadermath import apply_offsets, leader_to_target  # noqa: E402
+from robot_server.leadermath import OFFSETS, apply_offsets, leader_to_target, load_offsets  # noqa: E402
 
 ADDR_POS = 56  # Present_Position, 2 bytes (Feetech STS3215)
 IDS = range(1, 7)
@@ -30,10 +30,10 @@ def main() -> int:
     ap.add_argument("--arms", default="right,left", help="follower arms that copy the leader")
     ap.add_argument("--to", default="127.0.0.1:5558")
     ap.add_argument("--hz", type=float, default=30.0)
-    ap.add_argument("--offsets", default=str(Path.home() / ".config/kiro-webapp/follow_offsets.json"),
-                    help='per arm and joint, degrees added to the leader: {"left": {"wrist_flex": 123}}')
+    ap.add_argument("--offsets", default=str(OFFSETS),
+                    help='per arm and joint, degrees added to the leader or turned round: {"right": {"wrist_flex": {"scale": -1}}}')
     a = ap.parse_args()
-    offsets = json.loads(Path(a.offsets).read_text()) if Path(a.offsets).exists() else {}
+    offsets = load_offsets(Path(a.offsets))
     cal = json.loads(Path(a.calib).read_text())
     arms = [s for s in a.arms.split(",") if s in ("right", "left")]
     host, _, port = a.to.rpartition(":")

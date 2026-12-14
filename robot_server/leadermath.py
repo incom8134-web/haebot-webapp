@@ -1,8 +1,13 @@
-"""Leader arm maths shared by the server (leader arms on the laptop) and leader_relay.py (one leader on the
-Jetson copied to both arms). Kept free of other imports so the relay starts fast."""
+"""Leader arm maths shared by the server (leader arms on the laptop), leader_relay.py (one leader on the
+Jetson copied to both arms) and lerobot_patch.py (Teleop, Studio recording). Standard library only, so the relay
+starts fast and LeRobot's Python can import it."""
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 JOINTS = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"]  # servo IDs 1..6
+OFFSETS = Path.home() / ".config/kiro-webapp/follow_offsets.json"  # per FOLLOWER arm: {"right": {"wrist_flex": {"scale": -1}}}
 
 
 def leader_to_target(cal: dict, raw: list) -> dict:
@@ -30,8 +35,44 @@ def apply_offsets(target: dict, offsets: dict) -> dict:
     out = dict(target)
     for j, d in offsets.items():
         if j in out and j != "gripper":
-            s, o = (float(d.get("scale", 1.0)), float(d.get("offset", 0.0))) if isinstance(d, dict) else (1.0, float(d))
-            out[j] = round((out[j] * s + o + 180.0) % 360.0 - 180.0, 2)
+            out[j] = follow_joint(out[j], d)
+    return out
+
+
+def follow_joint(v: float, d) -> float:
+    """One leader joint in degrees -> the follower arm's number for the same pose (see apply_offsets).
+    d: degrees to add, or {"scale": s, "offset": deg}."""
+    s, o = (float(d.get("scale", 1.0)), float(d.get("offset", 0.0))) if isinstance(d, dict) else (1.0, float(d))
+    return round((v * s + o + 180.0) % 360.0 - 180.0, 2)
+
+
+def load_offsets(path: Path = OFFSETS) -> dict:
+    """follow_offsets.json: {arm: {joint: offset}}, per follower arm. Used by every path where a leader drives
+    an arm (copy mode, laptop leaders, Teleop, Studio recording). Missing or broken file or entry: left out."""
+    def ok(d) -> bool:
+        try:
+            follow_joint(0.0, d)
+            return True
+        except (TypeError, ValueError, AttributeError):
+            return False
+    try:
+        data = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {arm: {j: d for j, d in js.items() if ok(d)} for arm, js in data.items() if isinstance(js, dict)}
+
+
+def leader_follows(args: list) -> dict:
+    """{leader port: follower arm ("right" / "left")} from a lerobot-teleoperate / lerobot-record command line.
+    One arm: --teleop.port drives the arm of --robot.id=<arm>_follower (also a swapped leader: yellow -> grey arm).
+    Two arms: --teleop.left_arm_config.port drives the left arm, the right one the right arm."""
+    kv = dict(a[2:].split("=", 1) for a in args if a.startswith("--") and "=" in a)
+    out = {kv[f"teleop.{s}_arm_config.port"]: s for s in ("right", "left") if kv.get(f"teleop.{s}_arm_config.port")}
+    arm = kv.get("robot.id", "").removesuffix("_follower")
+    if kv.get("teleop.port") and arm in ("right", "left"):
+        out[kv["teleop.port"]] = arm
     return out
 
 
