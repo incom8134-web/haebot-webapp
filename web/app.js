@@ -367,12 +367,12 @@ for (const b of document.querySelectorAll("[data-vstep]")) b.addEventListener("c
   voiceRestart();
 });
 $("voice-base").addEventListener("click", () => send({ t: "base", on: true }));   // voice needs the wheel program
-$("wave-btn").addEventListener("click", () => send({ t: "wave", side: armTarget() === "left" ? "left" : "right" }));
 $("stops-clear").addEventListener("click", () => send({ t: "stops_clear" }));
 // Copy mode: ONE leader (the grey one, on the robot) moves both arms the same way
 const following = () => jobRunning("relay") && ((state.robot && state.robot.bridge) || {}).mode === "follow";
 // Teleop uses the leader wherever it is plugged in: on the robot (teleop program) or on this laptop (Web Serial)
 const DEMO = "__demo__";   // picker value for the built-in demo. A real model name cannot start with "_".
+const WAVE = "__wave__";   // picker value for the built-in hello wave (robot.hello_target)
 let skillPick = "";
 function clampInt(v, lo, hi, fallback) {
   const n = parseInt(v, 10);
@@ -416,6 +416,7 @@ $("skill-play").addEventListener("click", () => {
   }
   if (demoOn) { send({ t: "demo", on: false }); return; }
   const name = $("skill-pick").value;
+  if (name === WAVE) { send({ t: "wave", side: armTarget() === "left" ? "left" : "right" }); return; }
   const nums = skillNums();
   if (name === DEMO) {
     if (!confirm(nums.repeat > 1 ? t("skill.confirm30", { n: nums.repeat }) : t("demo.confirm"))) return;
@@ -491,7 +492,6 @@ function renderManual() {
     : route === "usb" && !LeaderArm.supported() ? t(location.protocol === "https:" ? "leader.browser" : "leader.https", {url:`https://${location.host}`}) : "";
   $("arm-pose").hidden = both;
   for (const el of document.querySelectorAll("[data-pose]")) el.disabled = !allowed || both;
-  $("wave-btn").disabled = !me || !r || stopped || leader.on || following() || r?.bridge?.mode === "wave" && r.bridge.running;
   $("torque-options").hidden = both;
   for (const el of document.querySelectorAll("[data-release]")) {
     el.hidden = el.dataset.release !== side;
@@ -811,27 +811,28 @@ function renderRobot() {
   const series = r.skill_series;            // repeat: runs left, and the pause in between (no program runs then)
   const skillOn = jobRunning("skill") || !!series;
   const demoOn = jobRunning("demo");
+  const waveOn = r.bridge?.mode === "wave" && !!r.bridge.running;
   const running = skillOn || demoOn;
   const models = r.models || [];
   const camOk = (k) => ((r.cams || []).find((c) => c.key === k) || {}).present;
   const camLabel = (k) => (STRINGS.en["cam." + k] ? t("cam." + k) : k);
   if (series && series.name) skillPick = series.name;
   else if (demoOn) skillPick = DEMO;
-  if (skillPick !== DEMO && !models.some((m) => m.name === skillPick)) skillPick = (models.find((m) => m.playable !== false) || models[0] || {}).name || DEMO;
+  if (skillPick !== DEMO && skillPick !== WAVE && !models.some((m) => m.name === skillPick)) skillPick = (models.find((m) => m.playable !== false) || models[0] || {}).name || DEMO;
   const pick = $("skill-pick");
-  const opts = `<option value="${DEMO}">${esc(t("skill.demoopt"))}</option>`
+  const opts = `<option value="${WAVE}">${esc(t("skill.waveopt"))}</option><option value="${DEMO}">${esc(t("skill.demoopt"))}</option>`
     + models.map((m) => `<option value="${esc(m.name)}">${esc(m.name)} · ${esc(String(m.type).toUpperCase())}</option>`).join("");
   if (pick.dataset.html !== opts) { pick.innerHTML = opts; pick.dataset.html = opts; }
   if (skillPick) pick.value = skillPick;
-  pick.disabled = running;
-  const demoPick = pick.value === DEMO;
-  const m = demoPick ? null : models.find((x) => x.name === pick.value);
+  pick.disabled = running || waveOn;
+  const demoPick = pick.value === DEMO, wavePick = pick.value === WAVE;
+  const m = demoPick || wavePick ? null : models.find((x) => x.name === pick.value);
   const need = m ? (m.cams.length ? m.cams : ["top", "right_wrist"]) : [];
   const lacking = need.filter((k) => !camOk(k));
   const noplay = !!(m && m.playable === false);
-  const blocked = !me || estop || (!demoPick && (!m || noplay));   // a missing camera gets a black picture
+  const blocked = !me || estop || (!demoPick && !wavePick && (!m || noplay));   // a missing camera gets a black picture
   const play = $("skill-play");
-  play.disabled = running ? !me : blocked;
+  play.disabled = running ? !me : blocked || waveOn;
   play.classList.toggle("on", running);
   play.classList.toggle("primary", !running && !play.disabled);
   setBtn(play, t(running ? "skill.stop" : "skill.run"), running ? "ri-stop-fill" : "ri-play-fill");
@@ -839,8 +840,9 @@ function renderRobot() {
   const modeOn = document.querySelector("#skill-mode .on") || $("skill-mode").querySelector("[data-runmode=once]");
   if (modeOn && !modeOn.classList.contains("on")) modeOn.classList.add("on");
   const looping = modeOn && modeOn.dataset.runmode === "loop";
-  $("skill-loopfields").hidden = !looping;
-  $("skill-adv").hidden = demoPick;
+  $("skill-mode").hidden = wavePick;
+  $("skill-loopfields").hidden = !looping || wavePick;
+  $("skill-adv").hidden = demoPick || wavePick;
   $("skill-repeat").disabled = $("skill-pause").disabled = $("skill-secs").disabled = running;
   $("skill-empty").hidden = models.length > 0;
   $("skill-how").hidden = models.length > 0;
@@ -861,7 +863,9 @@ function renderRobot() {
   if (skillOn && prog) { line = prog; kind = "accent"; }
   else if (skillOn) { line = t("skill.running"); kind = "accent"; }
   else if (demoOn) { line = demoLine ? t("demo.run", { run: demoLine.replace(/^run (\d+) of (\d+).*/, "$1/$2") }) : t("demo.starting"); kind = "accent"; }
+  else if (waveOn) { line = t("wave.running"); kind = "accent"; }
   else if (why) { line = why; kind = "note err"; }
+  else if (wavePick) line = t("wave.line");
   else if (demoPick) line = `${t("skill.demo.line")} · ${when}`;
   else if (m) line = `${t(armK || "skill.arm")} · ${need.map(camLabel).join(" + ")} · ${when}`;
   const status = $("skill-status");
