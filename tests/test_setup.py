@@ -195,3 +195,128 @@ def test_configure_refuses_an_echoing_board_and_writes_nothing(monkeypatch, caps
     assert out.out.splitlines() == ['@SETUP {"ok": false, "msg": "ECHO"}']     # no "board", no "have", no "end"
     assert calls == ["close"]                                                  # no ID was changed
     assert "jumper caps" in out.err
+
+
+# ------------------------------------------------- plug in and click (14 Dec 2026)
+def test_the_pretend_robot_shows_new_devices_and_one_click_names_them(cfg):
+    s = Robot(cfg, MockBase()).setup
+    s.command("scan", {}, "t")
+    found = s.snapshot()["found"]
+    boards = [f for f in found if f["what"] == "board"]
+    cams = [f for f in found if f["what"] == "camera"]
+    assert len(boards) == 2 and len(cams) == 2
+    assert s.command("register", {"role": "right_leader", "dev": boards[0]["dev"]}, "t") == (True, "")
+    assert s.command("register", {"role": "cam_right_wrist", "dev": cams[0]["dev"]}, "t") == (True, "")
+    left = {f["dev"] for f in s.snapshot()["found"]}
+    assert boards[0]["dev"] not in left and cams[0]["dev"] not in left
+    other = next(f for f in s.snapshot()["found"] if f["what"] == "board")
+    assert "right_leader" in other["taken"]
+
+
+class FakeJobs:
+    def running(self, name):
+        return False
+
+
+def real_setup(monkeypatch, scans):
+    """RobotSetup as on the real robot, with the registration program and setup_tool.py recorded, not run."""
+    import types
+    r = types.SimpleNamespace(mock=False, jobs=FakeJobs(), so101=__import__("pathlib").Path("/nonexistent"))
+    s = RobotSetup(r)
+    calls = []
+    monkeypatch.setattr(s, "_registration", lambda steps: calls.extend(["reg"] + steps))
+    def tool(*args, timeout=60):
+        calls.append(list(args))
+        return {"ok": True, **(scans.pop(0) if args[0] == "scan" else {})}
+    monkeypatch.setattr(s, "_tool", tool)
+    monkeypatch.setattr("robot_server.setup.time.sleep", lambda _s: None)
+    return s, calls
+
+
+def test_naming_applies_without_the_old_programs_refusal_and_cameras_keep_other_names(monkeypatch):
+    s, calls = real_setup(monkeypatch, [{"boards": [], "cameras": [], "roles": {}}] * 2)
+    s._register("right_leader", "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5D00000001-if00")
+    s._register("cam_left_wrist", "/dev/video8")
+    assert calls == ["reg", ["--assign", "right_leader", "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5D00000001-if00", "--yes"],
+                     ["apply"], ["scan"],
+                     "reg", ["--assign", "cam_left_wrist", "/dev/video8", "--yes", "--twin"], ["apply"], ["scan"]]
+
+
+def test_a_usb_change_makes_a_scan_by_itself(monkeypatch):
+    s, calls = real_setup(monkeypatch, [{"boards": [], "cameras": [], "roles": {}}] * 3)
+    s.watch = __import__("robot_server.setup_logic", fromlist=["PlugWatch"]).PlugWatch(settle=0)
+    usb = [("a",)]
+    monkeypatch.setattr(s, "_usb_sig", lambda: usb[0])
+    s._watch()
+    assert calls == []                       # never before the Robot setup page has scanned
+    s.command("scan", {}, "t")
+    assert calls == [["scan"]]
+    s._watch(), s._watch()
+    time.sleep(0.1)
+    assert calls == [["scan"]]               # nothing plugged in
+    usb[0] = ("a", "b")
+    s._watch(), s._watch()
+    for _ in range(50):
+        if len(calls) == 2:
+            break
+        time.sleep(0.02)
+    assert calls == [["scan"], ["scan"]] and s.busy is None
+
+
+SO101 = __import__("pathlib").Path.home() / "so101"
+
+
+@pytest.mark.skipif(not (SO101 / "so101_device_setup.py").is_file(), reason="needs the old robot code in ~/so101")
+def test_old_wrist_camera_names_do_not_block_the_new_leader(tmp_path):
+    """End to end with the old registration program (its test mode: no system file, pretend devices).
+    14 Dec 2026: --apply refused the new grey leader because of the old robot's two wrist cameras."""
+    import json
+    import subprocess
+    import sys
+    old = SO101 / "so101_device_setup.py"
+    sysrules, cfgdir, devs = tmp_path / "99-so101.rules", tmp_path / "cfg", tmp_path / "devices.json"
+    cam = lambda port, n: {"sysname": f"1-{port}", "devnum": str(n), "vid": "1e45", "pid": "8022", "serial": "200000000001",  # noqa: E731
+                           "product": "Generic USB HD Camera", "nodes": [{"dev": f"/dev/video{n}", "subsystem": "video4linux",
+                           "id_path": f"platform-3610000.usb-usb-0:{port}:1.0", "ifnum": "00", "index": 0, "formats": ["MJPG"]}]}
+    devs.write_text(json.dumps([
+        {"sysname": "1-2.1", "devnum": "5", "vid": "1a86", "pid": "55d3", "serial": "5D00000001", "product": "USB Single Serial",
+         "nodes": [{"dev": "/dev/ttyACM9", "subsystem": "tty", "id_path": "platform-3610000.usb-usb-0:2.1:1.0"}],
+         "probe": {"ids": [1, 2, 3, 4, 5, 6], "volt": 5.0, "limits": {}}},
+        cam("2.3.2", 10), cam("2.3.3", 8)]))
+    env = {**__import__("os").environ, "SO101_UDEV_RULES": str(sysrules), "SO101_CONFIG_DIR": str(cfgdir),
+           "SO101_FAKE_DEVICES": str(devs), "KIRO_SO101_DIR": str(SO101)}
+    env.pop("PYTHONPATH", None)
+    run = lambda *a: subprocess.run([sys.executable, *a], capture_output=True, text=True, env=env, cwd=SO101, timeout=60)  # noqa: E731
+    # the old robot: both wrist cameras registered by USB port (2.4.2, 2.3), nothing plugged in there now
+    old_cam = lambda role, port: {"role": role, "kind": "video", "vid": "1e45", "pid": "8022", "serial": "200000000001",  # noqa: E731
+                                  "path": f"platform-3610000.usb-usb-0:{port}:1.0", "ifnum": "00", "index": 0, "match": "path",
+                                  "product": "Suyin HD Camera", "registered": "2026-12-07"}
+    code = ("import json, sys, so101_device_setup as ds\n"
+            "reg = ds.Registry()\n"
+            "for m in json.loads(sys.argv[1]): reg.entries[m['role']] = ds.Entry(**m)\n"
+            "open(sys.argv[2], 'w').write(reg.render())\n")
+    assert run("-c", code, json.dumps([old_cam("cam_left_wrist", "2.4.2"), old_cam("cam_right_wrist", "2.3")]), str(sysrules)).returncode == 0
+    before = sysrules.read_text()
+    assert run(str(old), "--assign", "right_leader", "/dev/ttyACM9", "--yes").returncode == 0
+    refused = run(str(old), "--apply")
+    assert refused.returncode != 0 and sysrules.read_text() == before          # the old program's own --apply refuses
+    p = run(str(Path_setup_tool()), "apply")
+    res = json.loads(p.stdout.splitlines()[-1][7:])
+    assert res == {"ok": True, "changed": True, "kept": ["cam_left_wrist", "cam_right_wrist"]}, p.stderr
+    after = sysrules.read_text()
+    assert 'ATTRS{serial}=="5D00000001", SYMLINK+="so101_right_leader"' in after
+    for line in before.splitlines():                                         # the old camera names, unchanged
+        if "SYMLINK" in line:
+            assert line in after
+    # a new right-hand camera by USB port: the old left-hand name stays
+    assert run(str(old), "--assign", "cam_right_wrist", "/dev/video10", "--yes", "--twin").returncode == 0
+    res = json.loads(run(str(Path_setup_tool()), "apply").stdout.splitlines()[-1][7:])
+    assert res["changed"] and res["kept"] == ["cam_left_wrist"]
+    after = sysrules.read_text()
+    assert 'ENV{ID_PATH}=="platform-3610000.usb-usb-0:2.3.2:1.0"' in after and "so101_cam_right_wrist" in after
+    assert 'ENV{ID_PATH}=="platform-3610000.usb-usb-0:2.4.2:1.0"' in after                   # old left-hand name kept
+
+
+def Path_setup_tool():
+    from robot_server import setup_tool
+    return setup_tool.HERE / "setup_tool.py"

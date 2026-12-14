@@ -15,6 +15,8 @@ Reuses the old code: the device list and the board names come from the old regis
   setup_tool.py unpark DEV                 motor 1 back from its parking ID after a killed run
   setup_tool.py jog DEV ID[,ID...]         gentle arm test: each motor +9, -9 degrees, back, torque off
   setup_tool.py snap VIDEO OUT.jpg         one picture from a camera
+  setup_tool.py apply                      the registration program's --apply, but an old name whose device is gone
+                                           never blocks a new name (setup_logic.apply_blockers). Moves nothing
 """
 from __future__ import annotations
 
@@ -139,9 +141,14 @@ def probe(dev: str) -> dict:
         p.close()
 
 
+def backend(ds):
+    """The old registration program's device list: the real one, or its test list (SO101_FAKE_DEVICES)."""
+    return ds.FakeBackend(ds.FAKE_DEVICES) if ds.FAKE_DEVICES else ds.RealBackend()
+
+
 def scan() -> dict:
     import so101_device_setup as ds  # old code: USB devices and the udev registry
-    devices = ds.RealBackend().scan()
+    devices = backend(ds).scan()
     sysreg, reg = ds.load_registries()
     reg.resolve_modes(devices)
     roles, owner = {}, {}
@@ -180,6 +187,30 @@ def scan() -> dict:
             cams.append({"dev": n.dev, "product": d.title, "port": ds.port_of(n.id_path), "top": d.vid == ORBBEC_VID,
                          "role": owner.get(os.path.realpath(n.dev))})
     return {"boards": boards, "cameras": cams, "lidars": lidars, "roles": roles}
+
+
+def apply() -> dict:
+    """Apply the staged names with the old program's own functions. Its --apply refuses as long as ANY name needs
+    naming again, so the old robot's wrist cameras (registered by a USB port that is empty now) blocked every
+    new name. Here such an old name is kept exactly as it is and only a name that would change is checked."""
+    import so101_device_setup as ds  # old code: the registry, its rule lines and the passwordless apply
+    sysreg, reg = ds.load_registries()
+    reg.resolve_modes(backend(ds).scan())
+    bad = sl.apply_blockers({k: (e.problem, ds.rule_line(e)) for k, e in reg.entries.items()},
+                            {k: ds.rule_line(e) for k, e in sysreg.entries.items()})
+    if bad:
+        print("needs naming again: " + ", ".join(bad), file=sys.stderr)
+        raise OSError("NEEDS_RENAME")
+    kept = sorted(k for k, e in reg.entries.items() if e.problem)
+    if reg.body() == sysreg.body():
+        return {"changed": False, "kept": kept}
+    if not (ds.TEST_MODE or os.geteuid() == 0 or ds.passwordless_ok()):
+        raise OSError("NEEDS_PASSWORD")      # never wait for a password nobody can type
+    ok, msg = ds.apply_rules(reg, "cli")
+    print(msg, file=sys.stderr)
+    if not ok:
+        raise OSError("REGISTER_FAILED")
+    return {"changed": True, "kept": kept}
 
 
 class Commands:
@@ -439,6 +470,8 @@ def main(argv: list[str]) -> int:
         elif cmd == "snap":
             snap(argv[1], argv[2])
             out(ok=True)
+        elif cmd == "apply":
+            out(ok=True, **apply())
         else:
             out(ok=False, msg="unknown command")
             return 2
