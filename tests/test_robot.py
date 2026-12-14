@@ -638,6 +638,25 @@ def test_two_laptop_leaders_move_each_arm_of_their_own_side(cfg):
         r.close()
 
 
+def test_laptop_leaders_turn_the_grey_wrist_round(cfg):
+    """14 Dec 2026: follow_offsets.json applies to the laptop leaders too: leader wrist up = grey arm wrist up."""
+    from robot_server.robot import JOINTS, Robot
+    r = Robot(dataclasses.replace(cfg, left_arm_ok=True), MockBase())
+    sent = {}
+    r._bridge_send = lambda side, target: sent.update({side: target})
+    try:
+        assert r.leader(True, "both", "t")[0]
+        r.leader_cals = {s: {j: {"range_min": 1000, "range_max": 3000, "drive_mode": 0} for j in JOINTS} for s in ("right", "left")}
+        r.leader_offsets = {"right": {"wrist_flex": {"scale": -1}}}
+        r.leader_pos("right", [2500] * 6)
+        r.leader_pos("left", [2500] * 6)
+        assert sent["left"]["wrist_flex"] > 40 and sent["right"]["wrist_flex"] == -sent["left"]["wrist_flex"]
+        assert sent["right"]["elbow_flex"] == sent["left"]["elbow_flex"] and sent["right"]["gripper"] == sent["left"]["gripper"]
+        assert r.leader_deg["wrist_flex"] == sent["left"]["wrist_flex"]      # the leader's own reading is kept
+    finally:
+        r.close()
+
+
 def test_a_broken_leader_calibration_is_refused():
     """24 Nov 2026: the left leader's file had a 6-step gripper range and a 0..4095 elbow."""
     from robot_server.robot import JOINTS, leader_cal_problems
@@ -715,6 +734,73 @@ def test_follow_offsets_can_turn_a_joint_round():
     assert out == {"wrist_flex": 30.0, "elbow_flex": 96.0, "gripper": 5.0}          # gripper never touched
     assert apply_offsets(tgt, {"wrist_flex": {"scale": -1, "offset": 10}})["wrist_flex"] == 40.0
     assert apply_offsets(tgt, {"wrist_flex": {"offset": 123}})["wrist_flex"] == 93.0  # same as a plain number
+
+
+def test_follow_offsets_file_is_read_and_bad_entries_are_left_out(tmp_path):
+    from robot_server.leadermath import load_offsets
+    f = tmp_path / "follow_offsets.json"
+    f.write_text('{"right": {"wrist_flex": {"scale": -1}, "elbow_flex": "x", "shoulder_pan": null}, "left": 5}')
+    assert load_offsets(f) == {"right": {"wrist_flex": {"scale": -1}}}
+    f.write_text("not json")
+    assert load_offsets(f) == {} and load_offsets(tmp_path / "missing.json") == {}
+
+
+def test_each_leader_is_matched_to_the_arm_it_drives():
+    """Teleop and Studio recording: follow_offsets.json belongs to the follower arm, not to the leader."""
+    from robot_server.leadermath import leader_follows
+    one = ["--robot.type=so101_follower", "--robot.port=/dev/so101_right_follower", "--robot.id=right_follower",
+           "--teleop.type=so101_leader", "--teleop.port=/dev/so101_left_leader", "--teleop.id=left_leader"]
+    assert leader_follows(one) == {"/dev/so101_left_leader": "right"}           # yellow leader on the grey arm
+    both = ["--robot.type=bi_so_follower", "--robot.id=so101",
+            "--robot.left_arm_config.port=/dev/so101_left_follower", "--robot.right_arm_config.port=/dev/so101_right_follower",
+            "--teleop.type=bi_so_leader", "--teleop.id=so101",
+            "--teleop.left_arm_config.port=/dev/so101_left_leader", "--teleop.right_arm_config.port=/dev/so101_right_leader"]
+    assert leader_follows(both) == {"/dev/so101_left_leader": "left", "/dev/so101_right_leader": "right"}
+    assert leader_follows(["--robot.port=/dev/so101_right_follower", "--robot.id=right_follower"]) == {}   # playback
+    assert leader_follows([]) == {}
+
+
+def test_teleop_and_recording_turn_the_grey_wrist_round(monkeypatch):
+    """lerobot_patch with a stand-in for LeRobot's motor bus: the leader driving the grey (right) arm reads its
+    wrist turned round; the arm itself, the black arm's leader and the gripper read as before."""
+    import enum
+    import types
+    from robot_server import lerobot_patch
+
+    class MotorNormMode(enum.Enum):
+        DEGREES = 1
+        RANGE_0_100 = 2
+
+    class SerialMotorsBus:
+        def __init__(self, port):
+            self.port, self.calibration, self.names = port, {}, ["wrist_flex", "elbow_flex", "gripper"]
+            self.motors = {n: types.SimpleNamespace(norm_mode=MotorNormMode.RANGE_0_100 if n == "gripper"
+                                                    else MotorNormMode.DEGREES) for n in self.names}
+
+        def _id_to_name(self, i):
+            return self.names[i - 1]
+
+        def _normalize(self, ids_values):
+            return dict(ids_values)
+
+        def _unnormalize(self, ids_values):
+            return dict(ids_values)
+
+    bus_mod = types.ModuleType("lerobot.motors.motors_bus")
+    bus_mod.MotorNormMode, bus_mod.SerialMotorsBus = MotorNormMode, SerialMotorsBus
+    for name, mod in (("lerobot", types.ModuleType("lerobot")), ("lerobot.motors", types.ModuleType("lerobot.motors")),
+                      ("lerobot.motors.motors_bus", bus_mod)):
+        monkeypatch.setitem(sys.modules, name, mod)
+    monkeypatch.setattr(lerobot_patch, "load_tune", lambda: {})
+    monkeypatch.setattr(lerobot_patch, "load_offsets", lambda: {"right": {"wrist_flex": {"scale": -1}}})
+    lerobot_patch.apply(["--robot.type=bi_so_follower", "--robot.id=so101",
+                         "--teleop.left_arm_config.port=/dev/so101_left_leader",
+                         "--teleop.right_arm_config.port=/dev/so101_right_leader"])
+    pose = {1: 30.0, 2: 40.0, 3: 50.0}                                     # wrist, elbow, gripper
+    assert SerialMotorsBus("/dev/so101_right_leader")._normalize(pose) == {1: -30.0, 2: 40.0, 3: 50.0}
+    assert SerialMotorsBus("/dev/so101_left_leader")._normalize(pose) == pose        # black arm unchanged
+    grey = SerialMotorsBus("/dev/so101_right_follower")
+    assert grey._normalize(pose) == pose and grey._unnormalize(pose) == pose        # the arm keeps its own numbers
 
 
 def test_a_reversed_leader_joint_is_turned_round():

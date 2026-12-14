@@ -36,7 +36,7 @@ from .battery import BatteryMonitor, motor_volts
 from .camera import Camera, find_cameras, repair_top
 from .config import Config
 from . import board_fix
-from .leadermath import JOINTS, leader_to_target, pick_leader
+from .leadermath import JOINTS, apply_offsets, leader_to_target, load_offsets, pick_leader
 from .jobs import Jobs, JobSpec
 from .lidar_setup import LidarSetup, Result, bin_start, env_get, env_update, mask_str, parse_mask
 from .recorder import Recorder
@@ -228,6 +228,7 @@ class Robot:
         self.bridge_side: str | None = None
         self.bridge_mode: str | None = None
         self.leader_cals: dict = {}  # leader calibration per side ("right", "left") of the laptop leader arms
+        self.leader_offsets: dict = {}  # follow_offsets.json per follower arm (the grey arm's wrist is turned round)
         self.leader_of: dict[str, str] = {}  # job (teleop_right, relay...) -> the Jetson leader it reads: "right" grey, "left" yellow
         self.leader_rx, self.leader_last, self.leader_deg = 0, 0.0, None
         self._seq = 0
@@ -1131,6 +1132,7 @@ class Robot:
                 return False, f"{s} leader calibration is broken (" + ", ".join(bad) + "). Recalibrate that leader arm."
             cals[s] = cal
         self.leader_cals = cals
+        self.leader_offsets = load_offsets()
         return self._bridge_start(side, "leader", who)
 
     def follow(self, on: bool, who: str) -> tuple[bool, str]:
@@ -1194,7 +1196,7 @@ class Robot:
             self.leader_deg = leader_to_target(cal, raw)
         except (KeyError, TypeError, ValueError, ZeroDivisionError):
             return
-        self._bridge_send(side, self.leader_deg)
+        self._bridge_send(side, apply_offsets(self.leader_deg, self.leader_offsets.get(side, {})))  # the arm's own numbers
 
     def wave(self, side: str, who: str) -> tuple[bool, str]:
         """The hello (hello_target): into the hello pose, wave, back to where the arm was."""
