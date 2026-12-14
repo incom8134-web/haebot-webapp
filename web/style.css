@@ -797,6 +797,7 @@ img.su-snap.empty { visibility: hidden; }
 
 /* Robot setup: parts, the plug-in session, camera slots */
 .su-parts { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.su-parts > .su-echo { grid-column: 1 / -1; margin: 0; }
 .su-part { display: grid; gap: 10px; align-content: start; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel); }
 .su-part.done { border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); }
 .su-part > .row { flex-wrap: nowrap; }

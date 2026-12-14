@@ -147,3 +147,51 @@ def test_a_skill_camera_that_is_not_plugged_in_gets_a_black_picture(cfg):
                   {"key": "right_wrist", "present": False, "width": 640, "height": 480}]
     fake, _ = r._fake_cams(["top", "right_wrist"])
     assert fake == {"right_wrist": (480, 640)}
+
+
+class FakeBoard:
+    """A servo board on the serial port: echo=True sends back every byte it gets (the new leader board, 14 Dec 2026)."""
+
+    def __init__(self, echo):
+        import types
+        self.echo, self.buf, self.ser = echo, b"", types.SimpleNamespace(reset_input_buffer=lambda: None)
+
+    def writePort(self, b):
+        self.buf += bytes(b) if self.echo else b""
+
+    def readPort(self, n):
+        got, self.buf = self.buf[:n], self.buf[n:]
+        return got
+
+
+def test_setup_tool_spots_an_echoing_board():
+    from robot_server import setup_tool
+    assert setup_tool.echoes(FakeBoard(echo=True))
+    assert not setup_tool.echoes(FakeBoard(echo=False))
+
+
+def test_configure_refuses_an_echoing_board_and_writes_nothing(monkeypatch, capsys):
+    import types
+    from robot_server import setup_tool
+    calls = []
+
+    class Bus:
+        def __init__(self, dev, baud):
+            self.ph = FakeBoard(echo=True)
+
+        def ping(self, sid):
+            return 515                       # what the echo looked like: every ID "answers"
+
+        def change_id(self, old, new):
+            calls.append((old, new))
+
+        def close(self):
+            calls.append("close")
+
+    monkeypatch.setitem(__import__("sys").modules, "so101_servo_tester", types.SimpleNamespace(Bus=Bus))
+    monkeypatch.setattr(setup_tool, "Commands", lambda: None)
+    assert setup_tool.main(["configure", "arm", "--board", "/dev/serial/by-id/new-leader"]) == 1
+    out = capsys.readouterr()
+    assert out.out.splitlines() == ['@SETUP {"ok": false, "msg": "ECHO"}']     # no "board", no "have", no "end"
+    assert calls == ["close"]                                                  # no ID was changed
+    assert "jumper caps" in out.err

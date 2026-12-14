@@ -17,11 +17,26 @@ PARK_ID = 21                     # motor 1 waits here while new motors (all ID 1
 SCAN_IDS = list(range(0, 13)) + [PARK_ID]   # factory 1, arms 1-6, wheels 7-10, and a parked motor 1
 MOVED_DEG = 15.0                 # a hand move counts from this much travel
 STEPS_PER_TURN = 4096
+ECHO_ID = 253                    # no motor has this ID: only an echoing board "answers" a ping to it
 
 
-def board_kind(ids: list[int], shared: list[int]) -> str:
+def ping_packet(sid: int) -> bytes:
+    """The Feetech ping instruction for one ID: header, ID, length 2, PING (1), checksum."""
+    return bytes([0xFF, 0xFF, sid, 2, 1, ~(sid + 2 + 1) & 0xFF])
+
+
+def is_echo(sent: bytes, got: bytes) -> bool:
+    """The board sent our own packet back. A motor's reply differs (its status byte sits where the
+    instruction was), so an echoing board makes every ID look present with garbage values."""
+    return bool(sent) and bytes(sent) in bytes(got)
+
+
+def board_kind(ids: list[int], shared: list[int], echo: bool = False) -> str:
     """What a servo board drives, from the motor IDs that answer.
-    'new' = several factory-new motors all on ID 1 (cannot tell arm from wheels yet)."""
+    'new' = several factory-new motors all on ID 1 (cannot tell arm from wheels yet).
+    'echo' = the board sends back every byte, so no motor can be read (jumper caps or power)."""
+    if echo:
+        return "echo"
     s = {1 if i == PARK_ID else i for i in ids}
     if not s:
         return "empty"
@@ -36,8 +51,11 @@ def board_kind(ids: list[int], shared: list[int]) -> str:
 
 def board_issues(kind: str, ids: list[int], shared: list[int]) -> list[dict]:
     """Problems to fix before the board can be used. Codes: shared (one ID answered by several motors),
-    missing (expected motors that do not answer), empty (no motor answers: power or cable), mixed."""
+    missing (expected motors that do not answer), empty (no motor answers: power or cable), mixed,
+    echo (the board sends back what it receives)."""
     out: list[dict] = []
+    if kind == "echo":
+        return [{"code": "echo", "ids": []}]
     if shared:
         out.append({"code": "shared", "ids": sorted(shared)})
     if kind == "empty":

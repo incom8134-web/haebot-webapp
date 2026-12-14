@@ -21,6 +21,21 @@ def test_board_issues():
     assert sl.board_issues("empty", [], []) == [{"code": "empty", "ids": []}]
 
 
+def test_an_echoing_board_is_told_apart_from_a_motor():
+    sent = sl.ping_packet(sl.ECHO_ID)
+    assert sl.ping_packet(1) == bytes([0xFF, 0xFF, 1, 2, 1, 0xFB])      # what scservo_sdk sends to ping ID 1
+    assert sl.is_echo(sent, sent)                                       # 14 Dec 2026: the new leader board
+    assert sl.is_echo(sent, b"\x00" + sent + b"\xff\xff")              # line noise around it
+    assert not sl.is_echo(sent, b"")                                    # a good board: nobody has ID 253
+    assert not sl.is_echo(sent, bytes([0xFF, 0xFF, 253, 2, 0, ~(253 + 2) & 0xFF]))   # a motor on 253 replies
+    assert not sl.is_echo(sent, sent[:4])                               # half a packet
+
+
+def test_an_echoing_board_lists_no_motors():
+    assert sl.board_kind(list(range(13)) + [sl.PARK_ID], [], echo=True) == "echo"
+    assert sl.board_issues("echo", [], []) == [{"code": "echo", "ids": []}]
+
+
 def test_cfg_targets_hand_out_id_1_last():
     assert sl.cfg_targets("arm") == [6, 5, 4, 3, 2, 1]          # new motors arrive as ID 1: it is given out last
     assert sl.cfg_targets("wheels") == [9, 10, 7, 8]           # front left, front right, rear left, rear right

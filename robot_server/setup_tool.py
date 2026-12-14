@@ -7,6 +7,8 @@ Reuses the old code: the device list and the board names come from the old regis
 (so101_servo_tester.Bus.change_id), "who has this port open" from scan_servos.users_of.
 
   setup_tool.py scan                       boards (motor IDs, shared IDs), cameras, lidar, role states. Read only
+                                           A board that sends back every byte it receives (kind 'echo') is refused
+                                           everywhere: @SETUP {"ok": false, "msg": "ECHO"}, nothing is written to it
   setup_tool.py configure arm|wheels [--board DEV] [--fresh] [--exclude DEV,..]
                                            plug the motors in one at a time, each new one gets the next number.
                                            Reads 'skip' / 'finish' on stdin, prints one @SETUP event per line
@@ -48,6 +50,29 @@ def by_id(dev: str) -> str:
     return dev
 
 
+ECHO_HELP = ("This board sends back everything it receives, so no motor can be read. "
+             "Check its jumper caps (USB mode) and its power.")
+
+
+class Echo(OSError):
+    """The board sends back every byte it receives: every motor ID looks present."""
+
+    def __init__(self):
+        super().__init__("ECHO")
+
+
+def echoes(ph) -> bool:
+    """Ping an ID no motor has (setup_logic.ECHO_ID) and look at the raw reply: our own packet means an echo."""
+    sent = sl.ping_packet(sl.ECHO_ID)
+    ph.ser.reset_input_buffer()
+    ph.writePort(sent)
+    got, end = b"", time.time() + 0.1
+    while time.time() < end and not sl.is_echo(sent, got):
+        got += bytes(ph.readPort(64))
+        time.sleep(0.002)
+    return sl.is_echo(sent, got)
+
+
 def users(dev: str) -> list:
     import scan_servos  # old code
     return scan_servos.users_of(dev)
@@ -62,6 +87,9 @@ class Port:
         if not self.ph.openPort():
             raise OSError(f"cannot open {dev}")
         self.ph.setBaudRate(BAUD)
+        if echoes(self.ph):
+            self.close()
+            raise Echo
 
     def ping(self, sid: int) -> bool:
         return self.pk.ping(self.ph, sid)[1] == self.ok
@@ -140,9 +168,11 @@ def scan() -> dict:
             else:
                 try:
                     row.update(probe(n.dev))
+                except Echo:
+                    row.update(ids=[], shared=[], echo=True)
                 except OSError as e:
                     row.update(ids=[], shared=[], error=str(e)[:80])
-                row["kind"] = sl.board_kind(row["ids"], row["shared"])
+                row["kind"] = sl.board_kind(row["ids"], row["shared"], row.get("echo", False))
                 row["issues"] = sl.board_issues(row["kind"], row["ids"], row["shared"])
             boards.append(row)
         elif d.cams:
@@ -185,11 +215,14 @@ def find_board(kind: str, exclude: set[str], cmds: Commands) -> str:
     """Which board this part is on: the only free board that already holds such motors, else the board where
     a motor is turned by hand or a new motor appears (its cable was just plugged in)."""
     cands = free_boards(exclude)
-    ports, ids0 = {}, {}
+    ports, ids0, echo = {}, {}, False
     try:
         for d in cands:
             try:
                 ports[d] = Port(d)
+            except Echo:
+                echo = True
+                continue
             except OSError:
                 continue
             ids0[d] = {i for i in sl.SCAN_IDS if ports[d].ping(i)}
@@ -197,7 +230,7 @@ def find_board(kind: str, exclude: set[str], cmds: Commands) -> str:
         for d in [d for d in ports if ids0[d] and sl.board_kind(sorted(ids0[d]), []) == other]:
             ports.pop(d).close()
         if not ports:
-            raise OSError("NO_BOARDS")
+            raise Echo() if echo else OSError("NO_BOARDS")
         if len(ports) == 1:
             return next(iter(ports))
         out(ev="board_wait")
@@ -241,8 +274,11 @@ def configure(kind: str, board: str, fresh: bool, exclude: set[str]) -> None:
         except Finish:
             out(ev="end", ids=[])
             return
-    out(ev="board", dev=board)
     bus = Bus(board, BAUD)
+    if echoes(bus.ph):                             # every ID would look present: refuse before anything is written
+        bus.close()
+        raise Echo
+    out(ev="board", dev=board)
     ping = lambda: {i for i in sl.SCAN_IDS if bus.ping(i) is not None}  # noqa: E731
     clean = lambda i: sum(bus.pk.read2ByteTxRx(bus.ph, i, ADDR_POS)[1] == bus.OK for _ in range(10)) >= 9  # noqa: E731
     parked = False
@@ -408,6 +444,8 @@ def main(argv: list[str]) -> int:
             return 2
     except (ValueError, OSError) as e:
         out(ok=False, msg=str(e)[:160])
+        if isinstance(e, Echo):
+            print(ECHO_HELP, file=sys.stderr, flush=True)   # for a person running the tool by hand
         return 1
     return 0
 

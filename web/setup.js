@@ -243,7 +243,10 @@ function part(role) {
 
 function renderParts() {
   const roles = ["right_follower", "left_follower", "base"].concat(st.leaders ? ["right_leader", "left_leader"] : []);
-  const html = !scan() ? `<p class="small mute">${esc(t("su.scanning"))}</p>` : roles.map((r) => {
+  // A board that sends back every byte makes every motor ID look present: setup_tool.py refuses it.
+  const echo = boards().filter((b) => b.kind === "echo")
+    .map((b) => `<p class="su-echo small warn">${esc(t("su.b.echo", { port: b.port }))}</p>`).join("");
+  const html = !scan() ? `<p class="small mute">${esc(t("su.scanning"))}</p>` : echo + roles.map((r) => {
     const p = part(r);
     const status = p.done ? t("su.part.ready") : p.named ? t("su.part.of", { n: p.have.length, of: p.want.length }) : t("su.part.none");
     const dots = r === "base"
