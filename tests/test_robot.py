@@ -162,6 +162,23 @@ def test_leader_to_target_matches_lerobot_maths():
     assert leader_to_target(cal, [2000] * 5 + [1500])["gripper"] == 75.0
 
 
+def test_wave_starts_and_ends_at_the_start_pose_and_stays_small():
+    from robot_server.robot import WAVE, wave_target
+    start = {"shoulder_pan": 5.0, "shoulder_lift": -40.0, "elbow_flex": 60.0, "wrist_flex": 10.0, "wrist_roll": 0.0, "gripper": 90.0}
+    total = WAVE["period"] * WAVE["cycles"]
+    assert wave_target(start, 0.0) == start
+    assert wave_target(start, total) is None
+    end = wave_target(start, total - 0.01)
+    assert all(abs(end[j] - start[j]) < 0.5 for j in start)
+    steps = [wave_target(start, i / 30) for i in range(int(total * 30))]
+    for g in steps:
+        assert abs(g["wrist_flex"] - 10.0) <= WAVE["wrist_flex"] + 1e-9
+        assert abs(g["shoulder_pan"] - 5.0) <= WAVE["shoulder_pan"] + 1e-9
+        assert 0.0 <= g["gripper"] <= 100.0
+        assert (g["shoulder_lift"], g["elbow_flex"], g["wrist_roll"]) == (-40.0, 60.0, 0.0)   # only three joints move
+    assert max(abs(a["wrist_flex"] - b["wrist_flex"]) for a, b in zip(steps, steps[1:])) < 5.0   # no jumps at 30 Hz
+
+
 def test_leader_and_wave_share_the_arm_and_estop_stops_them(cfg):
     with TestClient(create_app(cfg, MockBase())) as client, client.websocket_connect("/ws?name=Laptop") as op:
         take(op)
