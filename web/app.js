@@ -367,7 +367,7 @@ for (const b of document.querySelectorAll("[data-vstep]")) b.addEventListener("c
   voiceRestart();
 });
 $("voice-base").addEventListener("click", () => send({ t: "base", on: true }));   // voice needs the wheel program
-$("wave-btn").addEventListener("click", () => send({ t: "wave", side: armTarget() }));
+$("wave-btn").addEventListener("click", () => send({ t: "wave", side: armTarget() === "left" ? "left" : "right" }));
 $("stops-clear").addEventListener("click", () => send({ t: "stops_clear" }));
 // Copy mode: ONE leader (the grey one, on the robot) moves both arms the same way
 const following = () => jobRunning("relay") && ((state.robot && state.robot.bridge) || {}).mode === "follow";
@@ -491,9 +491,7 @@ function renderManual() {
     : route === "usb" && !LeaderArm.supported() ? t(location.protocol === "https:" ? "leader.browser" : "leader.https", {url:`https://${location.host}`}) : "";
   $("arm-pose").hidden = both;
   for (const el of document.querySelectorAll("[data-pose]")) el.disabled = !allowed || both;
-  $("wave-btn").hidden = both;
-  $("wave-tip").hidden = both;
-  $("wave-btn").disabled = both || !allowed || leader.on || following() || r?.bridge?.mode === "wave" && r.bridge.running;
+  $("wave-btn").disabled = !me || !r || stopped || leader.on || following() || r?.bridge?.mode === "wave" && r.bridge.running;
   $("torque-options").hidden = both;
   for (const el of document.querySelectorAll("[data-release]")) {
     el.hidden = el.dataset.release !== side;

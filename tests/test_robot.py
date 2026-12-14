@@ -179,6 +179,23 @@ def test_wave_starts_and_ends_at_the_start_pose_and_stays_small():
     assert max(abs(a["wrist_flex"] - b["wrist_flex"]) for a, b in zip(steps, steps[1:])) < 5.0   # no jumps at 30 Hz
 
 
+def test_hello_goes_to_the_middle_pose_waves_and_comes_back():
+    from robot_server.robot import HELLO, HELLO_MOVE_S, WAVE, hello_target
+    start = {"shoulder_pan": 30.0, "shoulder_lift": -90.0, "elbow_flex": 85.0, "wrist_flex": 40.0, "wrist_roll": 12.0, "gripper": 5.0}
+    total = 2 * HELLO_MOVE_S + WAVE["period"] * WAVE["cycles"]
+    assert hello_target(start, 0.0) == start
+    at_hello = hello_target(start, HELLO_MOVE_S)
+    assert all(abs(at_hello[j] - v) < 1e-6 for j, v in HELLO.items())
+    assert at_hello["wrist_roll"] == 12.0                                  # the roll never turns
+    back = hello_target(start, total - 0.01)
+    assert all(abs(back[j] - start[j]) < 0.1 for j in start)
+    assert hello_target(start, total) is None
+    steps = [hello_target(start, i / 30) for i in range(int(total * 30))]
+    for a, b in zip(steps, steps[1:]):
+        assert max(abs(a[j] - b[j]) for j in start) < 5.0                 # smooth at 30 Hz, never a jump
+        assert b["wrist_roll"] == 12.0 and 0.0 <= b["gripper"] <= 100.0
+
+
 def test_leader_and_wave_share_the_arm_and_estop_stops_them(cfg):
     with TestClient(create_app(cfg, MockBase())) as client, client.websocket_connect("/ws?name=Laptop") as op:
         take(op)
