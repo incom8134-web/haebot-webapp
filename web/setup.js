@@ -41,7 +41,11 @@ function connect() {
         if (was && !isEngineer()) relock();
         renderTop(); renderLock();
         if (isEngineer() && S()) renderLidarDev();         // the obstacle stop switch follows the server
-      } else if (m.t === "robot") { st.robot = m; renderTop(); if (isEngineer() && S()) renderLidarDev(); }
+      } else if (m.t === "robot") {
+        const fix = m.board_fix, prev = st.robot;   // a hung servo board was re-plugged (board_fix.py): say it once
+        st.robot = m; renderTop(); if (isEngineer() && S()) renderLidarDev();
+        if (fix && prev && (prev.board_fix || {}).t !== fix.t) toast(Kiro.boardText(fix.code, fix.role), fix.code !== "RESTARTED");
+      }
       else if (m.t === "studio") {
         if (!isEngineer()) return;
         const first = !st.studio;

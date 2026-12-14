@@ -192,9 +192,13 @@ def test_a_hung_probe_pauses_the_probes_so_the_other_arm_can_start(cfg, monkeypa
             raise sp.TimeoutExpired(cmd="servo_probe", timeout=8)
 
         monkeypatch.setattr(rr.subprocess, "run", hang)
+        fixes = []
+        monkeypatch.setattr(r, "fix_boards", lambda roles, who: fixes.append(roles))
         assert "_error" in r._boards()
         assert r._boards() == r.health.get("boards", {})       # paused: no second 8 s wait on the lock
         assert len(calls) == 1
+        time.sleep(0.1)
+        assert fixes and "right_follower" in fixes[0]           # the hung board is looked for and re-plugged
         assert r.bus_lock.acquire(timeout=0.1)                  # the lock is free for an arm action
         r.bus_lock.release()
     finally:
@@ -785,4 +789,117 @@ def test_skill_repeats_with_a_pause_and_stop_or_estop_ends_the_series(cfg):
         time.sleep(0.8)
         assert r.skill_series is None and not r.jobs.running("skill")
     finally:
+        r.close()
+
+
+# ------------------------------------------------- 14 Dec 2026: leaders swapped on one cable, hung boards
+def test_whichever_leader_is_plugged_in_moves_the_arm():
+    from robot_server.leadermath import pick_leader
+    assert pick_leader("right", {"right": True, "left": True}) == "right"    # each arm its own leader
+    assert pick_leader("left", {"right": True, "left": True}) == "left"
+    assert pick_leader("right", {"right": False, "left": True}) == "left"    # only the yellow leader plugged in
+    assert pick_leader("left", {"right": True, "left": False}) == "right"
+    assert pick_leader("right", {}) is None
+
+
+def test_teleop_and_copy_mode_use_the_leader_that_is_plugged_in(cfg):
+    from robot_server.robot import PORT, Robot
+    r = Robot(dataclasses.replace(cfg, left_arm_ok=True), MockBase())
+    r.leaders_plugged = lambda: {"right": False, "left": True}               # the yellow leader on the grey one's cable
+    try:
+        assert r.teleop("right", True, "t")[0]
+        assert r.jobs.get("teleop_right").spec.uses == {PORT["right_follower"], PORT["left_leader"]}
+        assert r.snapshot()["leader_of"] == {"teleop_right": "left"}          # the page says: Yellow leader -> Right arm
+        assert r.teleop("right", False, "t")[0]
+        assert r.follow(True, "t")[0]
+        assert r.jobs.get("relay").spec.uses == {PORT["left_leader"]}
+        assert r.snapshot()["leader_of"] == {"relay": "left"}
+        assert r.follow(False, "t")[0]
+        r.leaders_plugged = lambda: {"right": False, "left": False}
+        assert r.follow(True, "t") == (False, "No leader arm is plugged into the Jetson.")
+    finally:
+        r.close()
+
+
+def test_a_hung_board_is_found_by_a_port_that_does_not_open(monkeypatch):
+    from robot_server import board_fix as bf
+    monkeypatch.setattr(bf, "OPEN_TEST", "import time; time.sleep(5)")
+    monkeypatch.setattr(bf.os.path, "exists", lambda p: True)
+    assert bf.hangs("/dev/so101_right_follower", timeout=0.3)
+    monkeypatch.setattr(bf, "OPEN_TEST", "import sys; sys.exit(1)")          # refused (permissions): not hung
+    assert not bf.hangs("/dev/so101_right_follower")
+    assert bf.due(None, 0) and not bf.due(100.0, 200.0) and bf.due(100.0, 100.0 + bf.AGAIN_S)
+
+
+def test_a_hung_board_is_replugged_once_then_the_page_says_move_it(monkeypatch):
+    from robot_server import board_fix as bf
+    calls = []
+    monkeypatch.setattr(bf, "hangs", lambda dev: True)
+    monkeypatch.setattr(bf, "replug", lambda role: calls.append(role) or ("REPLUGGED", "OK 1-2.3.4.3"))
+    monkeypatch.setattr(bf, "back", lambda dev: True)
+    assert bf.fix("right_follower", "/dev/so101_right_follower", None, 0) == ("RESTARTED", "OK 1-2.3.4.3", True)
+    assert bf.fix("right_follower", "/dev/so101_right_follower", 0, 10)[0] == "MOVE_PORT"   # hung again soon
+    assert calls == ["right_follower"]
+    assert bf.fix("right_follower", "/dev/x", None, 0, free=lambda: False) == (None, "", False)   # a program took it
+    monkeypatch.setattr(bf, "back", lambda dev: False)
+    assert bf.fix("base", "/dev/so101_base", None, 0)[:2] == ("MOVE_PORT", "REPLUGGED: OK 1-2.3.4.3")
+    monkeypatch.setattr(bf, "replug", lambda role: ("NO_HELPER", "not installed"))
+    assert bf.fix("base", "/dev/so101_base", None, 0) == ("NO_HELPER", "not installed", False)
+    monkeypatch.setattr(bf, "hangs", lambda dev: False)
+    assert bf.fix("base", "/dev/so101_base", None, 0) == (None, "", False)
+
+
+def test_replug_runs_only_the_helper_with_the_board_name(monkeypatch):
+    import types
+    from robot_server import board_fix as bf
+    assert bf.replug("../../etc") == ("FAILED", "unknown board")
+    monkeypatch.setattr(bf.os, "access", lambda p, m: True)
+    seen = []
+
+    def run(cmd, **kw):
+        seen.append(cmd)
+        return types.SimpleNamespace(returncode=0, stdout="re-plugging 1-2.3.4.3\nOK 1-2.3.4.3\n", stderr="")
+    monkeypatch.setattr(bf.subprocess, "run", run)
+    assert bf.replug("right_follower") == ("REPLUGGED", "OK 1-2.3.4.3")
+    assert seen == [[bf.SUDO, "-n", bf.HELPER, "right_follower"]]
+    monkeypatch.setattr(bf.subprocess, "run", lambda cmd, **kw: types.SimpleNamespace(
+        returncode=1, stdout="", stderr="sudo: a password is required"))
+    assert bf.replug("base")[0] == "NO_HELPER"                                # the sudo rule is not installed
+
+
+def test_an_arm_start_retries_after_its_hung_board_was_restarted(cfg, monkeypatch):
+    import subprocess as sp
+    import types
+    import robot_server.robot as rr
+    from robot_server import board_fix as bf
+    r = Robot(cfg, MockBase())
+    try:
+        r.mock = False
+        runs = []
+
+        def run(cmd, **kw):
+            runs.append(cmd)
+            if len(runs) == 1:
+                raise sp.TimeoutExpired(cmd="servo_sync", timeout=15)          # the right arm board hangs
+            return types.SimpleNamespace(returncode=0, stdout='{"ok": true}', stderr="")
+        monkeypatch.setattr(rr.subprocess, "run", run)
+        monkeypatch.setattr(bf, "fix", lambda role, dev, last, now, free: ("RESTARTED", "OK", True))
+        assert r._sync_goals([rr.PORT["right_follower"]]) is None and len(runs) == 2   # tried again, and it answers
+        fix = r.snapshot()["board_fix"]
+        assert fix["role"] == "right_follower" and fix["code"] == "RESTARTED"
+        assert any("right_follower board hung: RESTARTED" in e["text"] for e in r.events)
+
+        runs.clear()
+        monkeypatch.setattr(rr.subprocess, "run", lambda cmd, **kw: (_ for _ in ()).throw(sp.TimeoutExpired(cmd="x", timeout=15)))
+        monkeypatch.setattr(bf, "fix", lambda role, dev, last, now, free: ("MOVE_PORT", "hung again soon after a re-plug", False))
+        assert r._sync_goals([rr.PORT["right_follower"]]) == "BOARD_MOVE_PORT:right_follower"
+        n = len(r.events)
+        r.fix_boards(["right_follower"], "server")                             # said once, not again every minute
+        assert len(r.events) == n
+
+        r.jobs.busy = lambda uses: "teleop_right"                              # a program holds the port: never touched
+        monkeypatch.setattr(bf, "fix", lambda *a, **kw: pytest.fail("must not re-plug a board in use"))
+        assert r.fix_boards(["right_follower"], "server") == {}
+    finally:
+        r.mock = True
         r.close()

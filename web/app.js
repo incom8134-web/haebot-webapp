@@ -66,7 +66,11 @@ function connect() {
         if (pendingGuard !== null && m.you.role === "operator") { send({ t: "guard", on: pendingGuard }); pendingGuard = null; }
         render();
       }
-      else if (m.t === "robot") { state.robot = m; renderRobot(); }
+      else if (m.t === "robot") {
+        const fix = m.board_fix, prev = state.robot;   // a hung servo board was re-plugged (board_fix.py): say it once
+        state.robot = m; renderRobot();
+        if (fix && prev && (prev.board_fix || {}).t !== fix.t) showNote(Kiro.boardText(fix.code, fix.role), fix.code !== "RESTARTED");
+      }
       else if (m.t === "scan") { m.at = performance.now(); state.scan = m; }
       else if (m.t === "pong") { state.rtt = performance.now() - m.ts; renderLink(); }
       else if (m.t === "note") showNote(m.msg, !m.ok);
@@ -427,15 +431,21 @@ $("skill-play").addEventListener("click", () => {
   send({ t: "skill", name, on: true, ...nums });
 });
 const robotLeader = (side) => {
+  const plugged = state.robot && state.robot.leaders;   // the leader's /dev name, from the server
+  if (plugged) return !!plugged[side];
   const l = ((state.robot && state.robot.health && state.robot.health.boards) || {})[side + "_leader"];
   return !!l && l.state !== "missing";
 };
+// Which leader on the robot moves this arm: its own (grey = right, yellow = left), else the other one,
+// so the two can be swapped on one USB cable (robot.py teleop / follow, leadermath.pick_leader)
+const pickLeader = (arm) => robotLeader(arm) ? arm : robotLeader(arm === "right" ? "left" : "right") ? (arm === "right" ? "left" : "right") : null;
+const leaderName = (side) => t(side === "left" ? "su.f.left_leader" : "su.f.right_leader");
 const laptopTele = (side) => leader.on && (leader.side === side || leader.side === "both");
 const armTarget = () => document.querySelector("input[name=arm-target]:checked").value;
 const armLabel = side => t(side === "both" ? "both.title" : "arm." + side);
 function armRoute(side) {
   if (side === "both" && $("both-mode").value === "one") return "mirror";
-  const hasRobotLeaders = side === "both" ? robotLeader("right") && robotLeader("left") : robotLeader(side);
+  const hasRobotLeaders = side === "both" ? robotLeader("right") && robotLeader("left") : !!pickLeader(side);
   return $("arm-source").value === "auto" && hasRobotLeaders ? "robot" : "usb";
 }
 function armOccupied(side) {
@@ -471,7 +481,9 @@ function renderManual() {
   $("arm-source").disabled = occupied || leader.starting;
   for (const radio of document.querySelectorAll("input[name=arm-target]")) radio.disabled = leader.starting;
   const routeText = route === "mirror" ? "routeMirror" : route === "usb" ? (both ? "routeUSB2" : "routeUSB") : (both ? "routeRobot2" : "routeRobot");
-  $("arm-route").textContent = t("manual." + routeText, {arm:armLabel(side)});
+  const lead = route === "mirror" ? pickLeader("right") : route === "robot" && !both ? pickLeader(side) : null;
+  $("arm-route").textContent = lead ? t(route === "mirror" ? "manual.routeMirrorL" : "manual.routeRobotL", {arm:armLabel(side), leader:leaderName(lead)})
+    : t("manual." + routeText, {arm:armLabel(side)});
   const button = $("arm-follow");
   // A second independent Jetson leader may join an already-running single side.
   const canAddSide = both && route === "robot" && !following() && !leader.on &&
@@ -488,7 +500,9 @@ function renderManual() {
     stop.disabled = !me;
     stop.textContent = t("manual.stop", {arm:armLabel(key === "usb" ? leader.side : key === "mirror" ? "both" : key)});
   }
+  const using = Object.entries(r?.leader_of || {}).map(([job, l]) => t("leader.inuse", { leader:leaderName(l), arm:armLabel(job === "relay" ? "both" : job.replace("teleop_", "")) })).join(" · ");
   $("leader-st").textContent = leader.paused ? t("leader.paused") : leader.on ? t("leader.live", { arm:armLabel(leader.side), n:leader.ok, state:r?.bridge?.state || "…" })
+    : using ? using
     : route === "usb" && !LeaderArm.supported() ? t(location.protocol === "https:" ? "leader.browser" : "leader.https", {url:`https://${location.host}`}) : "";
   $("arm-pose").hidden = both;
   for (const el of document.querySelectorAll("[data-pose]")) el.disabled = !allowed || both;

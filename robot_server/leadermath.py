@@ -30,3 +30,12 @@ def apply_offsets(target: dict, offsets: dict) -> dict:
         if j in out and j != "gripper":
             out[j] = round((out[j] + float(d) + 180.0) % 360.0 - 180.0, 2)
     return out
+
+
+def pick_leader(arm: str, plugged: dict) -> str | None:
+    """Which leader arm on the Jetson moves this arm ("right" or "left"): its own leader when it is plugged in
+    (grey = right leader, yellow = left leader), else the other one. 14 Dec 2026: the user swaps the grey and
+    yellow leaders on the same USB cable and wants whichever is plugged in to work. None: no leader plugged in.
+    Copy mode (both arms copy ONE leader) asks for "right": the grey leader first."""
+    other = "left" if arm == "right" else "right"
+    return arm if plugged.get(arm) else other if plugged.get(other) else None

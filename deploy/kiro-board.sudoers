@@ -1,0 +1,4 @@
+# Lets the command center re-plug one servo board's USB in software when the board hangs, nothing else.
+# Exactly these five commands, each with its one board name (no other arguments are allowed).
+# Install: see deploy/README.md step 6c. YOUR_USER is filled in by the install command.
+YOUR_USER ALL=(root) NOPASSWD: /usr/local/sbin/kiro-board-replug right_follower, /usr/local/sbin/kiro-board-replug left_follower, /usr/local/sbin/kiro-board-replug right_leader, /usr/local/sbin/kiro-board-replug left_leader, /usr/local/sbin/kiro-board-replug base

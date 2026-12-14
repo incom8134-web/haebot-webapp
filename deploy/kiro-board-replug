@@ -1,0 +1,57 @@
+#!/bin/bash
+# kiro-board-replug: re-plugs ONE servo board's USB in software, without a password window.
+#
+# Why: a servo board behind the USB hub sometimes hangs: the kernel takes seconds to see it and opening its
+# port never returns (14 Dec 2026, the right arm board on hub port 1-2.3.4.3; the wheel board earlier).
+# Switching the USB device off and on again (sysfs "authorized" 0, then 1) is the same as pulling the cable
+# out and back in. The motors keep their power: nothing moves, a motor holding a pose keeps holding it.
+#
+# Install: deploy/README.md step 6c. The file must be owned by root and not writable by anyone else:
+# the web server runs it with "sudo -n" (deploy/kiro-board.sudoers) and nothing else.
+#
+# It takes exactly one argument, a board name: right_follower, left_follower, right_leader, left_leader or base.
+# It only touches the USB device behind /dev/so101_<name>, and only if that is a CH343 servo board (1a86:55d3).
+# Exit codes (robot_server/board_fix.py reads them):
+#   0 re-plugged   1 failed   2 board not on USB   4 refused
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+refuse() { echo "REFUSED: $*"; exit 4; }
+
+[ "$#" -eq 1 ] || refuse "give exactly one board name"
+[ "$(id -u)" -eq 0 ] || refuse "must run as root (through sudo)"
+case "$1" in
+  right_follower|left_follower|right_leader|left_leader|base) role="$1" ;;
+  *) refuse "unknown board name" ;;
+esac
+
+# One run at a time
+exec 9>/run/kiro-board-replug.lock || refuse "cannot take the lock"
+flock -n 9 || refuse "another re-plug is running"
+
+link="/dev/so101_$role"
+if [ ! -e "$link" ]; then
+  echo "$link is not there: the board is not on USB"
+  exit 2
+fi
+tty="$(readlink -f "$link")"
+[[ "$tty" =~ ^/dev/ttyACM[0-9]+$ ]] || refuse "$link points to '$tty', not a ttyACM port"
+iface="$(readlink -f "/sys/class/tty/$(basename "$tty")/device")"
+usb="$(dirname "$iface")"
+name="$(basename "$usb")"
+[[ "$name" =~ ^[0-9]+-[0-9]+(\.[0-9]+)*$ ]] || refuse "unexpected USB device name '$name'"
+[ "$(cat "$usb/idVendor" 2>/dev/null)" = "1a86" ] || refuse "$name is not a CH343 servo board (vendor)"
+[ "$(cat "$usb/idProduct" 2>/dev/null)" = "55d3" ] || refuse "$name is not a CH343 servo board (product)"
+[ "$(cat "$usb/bDeviceClass" 2>/dev/null)" != "09" ] || refuse "$name is a USB hub"
+[ -w "$usb/authorized" ] || refuse "no authorized switch for $name"
+
+echo "re-plugging $name ($role)"
+echo 0 > "$usb/authorized" || { echo "switching $name off failed"; exit 1; }
+sleep 1
+if ! echo 1 > "$usb/authorized"; then
+  echo "switching $name on again failed"
+  exit 1
+fi
+echo "OK $name"
+exit 0
