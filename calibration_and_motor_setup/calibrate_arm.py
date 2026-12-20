@@ -52,6 +52,10 @@ def pick_port(arm):
     while True:
         a = ask(f"Which board is the {arm} arm? (1-{len(boards)}) ")
         if a.isdigit() and 1 <= int(a) <= len(boards):
+            name = links.get(os.path.realpath(boards[int(a) - 1]))
+            if name and name != f"so101_{arm}_follower":     # another arm's board: never overwrite its calibration
+                print(f"That board is {name}, not the {arm} arm. Choose another one.")
+                continue
             return boards[int(a) - 1]
 
 
