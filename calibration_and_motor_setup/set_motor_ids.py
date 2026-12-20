@@ -17,6 +17,7 @@ While it waits for a motor: type s + Enter = skip this motor, q + Enter = stop.
 import glob
 import os
 import select
+import signal
 import sys
 import time
 
@@ -84,7 +85,13 @@ def pick_board():
             return boards[int(a) - 1]
 
 
+def _stop(*_):
+    raise KeyboardInterrupt
+
+
 def main():
+    signal.signal(signal.SIGHUP, _stop)                     # window closed: still put motor 1 back on ID 1
+    signal.signal(signal.SIGTERM, _stop)
     print(__doc__.split("\n\n")[0].split("\n")[0])
     print("\nWhich part?\n  1) right arm\n  2) left arm\n  3) wheels")
     while (p := ask("Part (1/2/3): ")) not in PARTS:
@@ -106,11 +113,16 @@ def main():
         targets = [t for _, t in order]
         if kind == "wheels":
             known &= set(targets)                           # e.g. a wheel still on factory ID 1 = the next new motor
-        if kind == "arm" and PARK_ID in known and 1 not in known:
-            parked = True                                   # left parked by a stopped run
-        elif kind == "arm" and 1 in known and any(t not in known for t in targets):
-            bus.change_id(1, PARK_ID)                       # motor 1 waits on 21: new motors also arrive as ID 1
-            parked, known = True, (known - {1}) | {PARK_ID}
+        if kind == "arm" and (1 in known or PARK_ID in known) and any(t not in known for t in targets):
+            sid = 1 if 1 in known else PARK_ID              # 21 = left waiting by a stopped run
+            a = ask(f"A motor with ID {sid} is connected. Is it the BASE motor (shoulder pan)?\n"
+                    "  y = yes, it keeps ID 1 / n = no, it is the next motor asked below: ")
+            if a == "y":
+                if sid == 1:
+                    bus.change_id(1, PARK_ID)               # waits on 21: new motors also arrive as ID 1
+                parked, known = True, (known - {1}) | {PARK_ID}
+            else:
+                known.discard(sid)                          # counts as the next new motor
         for name, tgt in order:
             if tgt in known or (tgt == 1 and parked):
                 print(f"  {name}: already ID {tgt}, kept")
