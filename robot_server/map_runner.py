@@ -211,7 +211,7 @@ def main() -> int:
     # with time 0 and no camera frames, so the map ignored them. v4l2: the page's colour picture stays.
     camera = Camera(lambda w, h, fps: Launch(
         "so101_nav", "gemini_depth.launch.py", "enable_point_cloud:=false", "enable_color:=false",
-        f"depth_width:={w}", f"depth_height:={h}", f"depth_fps:={fps}", "uvc_backend:=v4l2"))
+        f"depth_width:={w}", f"depth_height:={h}", f"depth_fps:={fps}", "uvc_backend:=v4l2", "time_domain:=system"))   # system: the Gemini 336 stamped pictures 0 with "global"
 
     code, wheels, alone, tries = 0, None, 0, 0      # wheels: None = not known yet; alone = checks in a row without their program
     program, t0 = nav(), time.monotonic()
