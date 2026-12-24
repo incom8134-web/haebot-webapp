@@ -68,11 +68,10 @@ def descendants(pid: int, proc: str = "/proc") -> list[int]:
 
 
 class Launch:
-    """One `ros2 launch` (or `ros2 run` with verb="run"). It stays in this program's process group, so stopping the job
-    stops everything at once."""
+    """One `ros2 launch`. It stays in this program's process group, so stopping the job stops everything at once."""
 
-    def __init__(self, *args: str, verb: str = "launch") -> None:
-        self.proc = subprocess.Popen(["ros2", verb, *args], stdin=subprocess.DEVNULL)
+    def __init__(self, *args: str) -> None:
+        self.proc = subprocess.Popen(["ros2", "launch", *args], stdin=subprocess.DEVNULL)
 
     def alive(self) -> bool:
         return self.proc.poll() is None
@@ -207,13 +206,12 @@ def main() -> int:
         return Launch("so101_nav", "autonav.launch.py", f"drive:={str(a.drive).lower()}", "rviz:=false", "camera_driver:=false",
                       f"port:={a.wheels or NO_WHEELS}", f"lidar_port:={a.lidar}")
 
-    # The camera node itself, not Orbbec's launch file: that one passes every setting, and the Gemini 336 refuses
-    # "depth auto exposure priority" so the driver never started (24 Dec 2026). Here only what the map needs; every
-    # stream the driver is not told about stays off. v4l2: the page's colour picture stays.
+    # so101_nav's gemini_depth.launch.py = Orbbec's launch file minus "depth auto exposure priority", which the Gemini 336
+    # refuses (the driver never started, 24 Dec 2026). Starting the node by hand lost Orbbec's other defaults: pictures
+    # with time 0 and no camera frames, so the map ignored them. v4l2: the page's colour picture stays.
     camera = Camera(lambda w, h, fps: Launch(
-        "orbbec_camera", "orbbec_camera_node", "--ros-args", "-r", "__ns:=/camera", "-r", "__node:=camera",
-        "-p", "enable_depth:=true", "-p", "enable_color:=false", "-p", "enable_point_cloud:=false",
-        "-p", f"depth_width:={w}", "-p", f"depth_height:={h}", "-p", f"depth_fps:={fps}", "-p", "uvc_backend:=v4l2", verb="run"))
+        "so101_nav", "gemini_depth.launch.py", "enable_point_cloud:=false", "enable_color:=false",
+        f"depth_width:={w}", f"depth_height:={h}", f"depth_fps:={fps}", "uvc_backend:=v4l2"))
 
     code, wheels, alone, tries = 0, None, 0, 0      # wheels: None = not known yet; alone = checks in a row without their program
     program, t0 = nav(), time.monotonic()
