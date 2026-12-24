@@ -136,6 +136,9 @@ class MockBase:
     def set_estop(self, on: bool) -> None:
         pass
 
+    def nav_hold(self, on: bool) -> None:
+        pass
+
     def publish_str(self, topic: str, text: str) -> None:
         pass
 
@@ -180,6 +183,7 @@ class RosBase:
         self._node = rclpy.create_node("kiro_webapp")
         self._cmd_pub = self._node.create_publisher(Twist, cfg.cmd_topic, 10)
         self._estop_pub = self._node.create_publisher(Bool, cfg.estop_topic, 10)
+        self._hold_pub = None
         self._lock = threading.Lock()
         self._odom: dict | None = None
         # Arrival times, for the message rates the page shows (test R2: /odom 20 Hz after a restart)
@@ -223,6 +227,11 @@ class RosBase:
 
     def _ok(self) -> bool:
         return self._rclpy.ok()
+
+    @property
+    def node(self):
+        """This server's ROS node, for the live map (navmap.py): it listens in the same thread"""
+        return self._node
 
     def _on_wheel_cmd(self, msg) -> None:
         self._wheel_nonzero = any(abs(v) > 1e-4 for v in (msg.linear.x, msg.linear.y, msg.angular.z))
@@ -323,6 +332,15 @@ class RosBase:
     def set_estop(self, on: bool) -> None:
         if self._ok():
             self._estop_pub.publish(self._Bool(data=bool(on)))
+
+    def nav_hold(self, on: bool) -> None:
+        """The page's "Hold to move" for so101_nav's autonomous driving (its drive gate, like the gamepad's RB):
+        True about 10 times a second while held; without it for 0.5 s the robot stops"""
+        if not self._ok():
+            return
+        if self._hold_pub is None:
+            self._hold_pub = self._node.create_publisher(self._Bool, "/drive_gate/hold", 10)
+        self._hold_pub.publish(self._Bool(data=bool(on)))
 
     def odom(self) -> dict | None:
         with self._lock:

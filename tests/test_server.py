@@ -218,3 +218,24 @@ def test_microphone_sound_only_from_the_operator_and_never_during_estop():
             op.send_json({"t": "ping", "ts": 2})
             read_until(op, lambda m: m["t"] == "pong")
         assert got == [b"\x02\x00" * 10]
+
+
+def test_hold_to_move_reaches_auto_drive_only_from_the_operator_and_never_during_estop():
+    class Base(MockBase):
+        holds: list = []
+
+        def nav_hold(self, on):
+            self.holds.append(on)
+    b = Base()
+    with TestClient(create_app(Config(pin="4321"), b)) as client:
+        with client.websocket_connect("/ws?name=Laptop") as op, client.websocket_connect("/ws?name=Phone") as viewer:
+            op.send_json({"t": "take", "pin": "4321"})
+            assert read_until(op, lambda m: m["t"] == "note")["ok"] is True
+            viewer.send_json({"t": "nav_hold", "on": True})
+            op.send_json({"t": "nav_hold", "on": True})
+            op.send_json({"t": "estop", "on": True})
+            assert read_until(op, lambda m: m["t"] == "note" and m["about"] == "estop")["ok"] is True
+            op.send_json({"t": "nav_hold", "on": True})
+            op.send_json({"t": "ping", "ts": 1})
+            read_until(op, lambda m: m["t"] == "pong")
+    assert b.holds == [False, True, False]      # viewer: never; operator: yes; during E-STOP: never

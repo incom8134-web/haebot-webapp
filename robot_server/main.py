@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.requests import ClientDisconnect
 
 from . import __version__
-from . import guard
+from . import guard, navmap
 from .base import make_base
 from .config import MOCK_ENGINEER_PIN, Config
 from .control import Controller
@@ -33,7 +33,7 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 # Messages that only the operator may send. Each maps to a Robot method run in a thread
 # (starting or stopping a program can take seconds).
 OPERATOR_ACTIONS = {"obstacle_stop", "base", "teleop", "arm", "skill", "voice", "system", "say", "servo", "wizard", "wizard_decide", "stops_clear",
-                    "leader", "wave", "follow", "demo", "studio", "guard_profile", "lidar_setup", "setup"}
+                    "leader", "wave", "follow", "demo", "studio", "guard_profile", "lidar_setup", "setup", "map", "roam"}
 # Also need the engineer PIN: Training (recording, training), Robot setup (boards, motor IDs, wheels,
 # cameras, lidar, calibration), servo tester, check wizard, guard distance
 ENGINEER_ACTIONS = {"servo", "wizard", "wizard_decide", "studio", "guard_profile", "lidar_setup", "setup"}
@@ -222,6 +222,26 @@ def robot_view(authed: bool, snap: dict) -> dict:
     return out
 
 
+class WatchedStream(StreamingResponse):
+    """A camera's moving picture (MJPEG). The viewer is counted off as soon as the page leaves. Left to Python's tidying
+    up that could take minutes, and the camera would stay open, or the depth picture be painted, for nobody."""
+
+    def __init__(self, cam) -> None:
+        def stream():
+            for jpg in cam.frames():
+                yield b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n"
+
+        super().__init__(stream(), media_type="multipart/x-mixed-replace; boundary=frame", headers={"Cache-Control": "no-store"})
+        self.cam = cam
+
+    async def __call__(self, scope, receive, send) -> None:
+        self.cam.attach()
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.cam.detach()
+
+
 def guard_stop_kind(status: str | None) -> str | None:
     """The old lidar guard's status line -> 'no_scan' (scans stopped), 'covered' (covered or touched), or None.
     Its form: 'scan OK(432점) | 앞 ... | 최근접 ... | 가림 없음 | ...' ('scan 없음' when the scans stopped)."""
@@ -245,6 +265,7 @@ def create_app(cfg: Config | None = None, base=None, robot: Robot | None = None)
                           slow=max(cfg.guard_slow, cfg.guard_stop))
     # seen = when the last lidar scan arrived (None = no lidar since the base started: drive without it)
     state["guard"] = {"on": cfg.guard, "lidar": False, "lost": False, "block": [], "seen": None}
+    state["nav"] = navmap.Feed()  # the live map and the depth picture (navmap.py); the real ones come with the base
 
     async def send(cid: str, msg: dict) -> None:
         """Never lets one device stall the server: a page that stops reading (left the Wi-Fi,
@@ -269,7 +290,7 @@ def create_app(cfg: Config | None = None, base=None, robot: Robot | None = None)
         b = state["base"]
         s = ctrl.snapshot(cid)
         s.update(t="state", backend=b.name, odom=b.odom(), rates=b.rates() if hasattr(b, "rates") else None, version=__version__,
-                 odo_m=round(state["odo_m"], 2), up_s=round(time.time() - state["started"]),
+                 odo_m=round(state["odo_m"], 2), up_s=round(time.time() - state["started"]), nav=state["nav"].alive(), depth=state["nav"].depth.live(),
                  guard={**{k: v for k, v in state["guard"].items() if k != "seen"}, "stop_m": gcfg.stop})
         return s
 
@@ -474,6 +495,10 @@ def create_app(cfg: Config | None = None, base=None, robot: Robot | None = None)
             call = lambda: r.arm(str(msg.get("side")), str(msg.get("action")), name)  # noqa: E731
         elif t == "skill":
             call = lambda: r.skill(str(msg.get("name", "")), on, name, int(msg.get("repeat") or 1), float(msg.get("pause") or 10), msg.get("seconds"))  # noqa: E731
+        elif t == "map":
+            call = lambda: r.live_map(on, name, bool(msg.get("drive")))  # noqa: E731
+        elif t == "roam":
+            call = lambda: r.roam(on, name, float(msg.get("area") or 3.0))  # noqa: E731
         elif t == "voice":
             call = lambda: r.voice(on, name, str(msg.get("lang", "ko")), str(msg.get("step", "big")), str(msg.get("mic", "device")))  # noqa: E731
         elif t == "system":
@@ -503,8 +528,13 @@ def create_app(cfg: Config | None = None, base=None, robot: Robot | None = None)
         b = state["base"]
         if b.name == "ros" and cfg.pin_is_default:
             raise SystemExit("Refusing to drive a real robot with the default PIN. Set KIRO_OPERATOR_PIN first.")
+        state["nav"] = navmap.make_feed(b, cfg.so101_dir)
         if state["robot"] is None:
             state["robot"] = Robot(cfg, b)
+        if b.name == "ros":
+            state["robot"].nav_alive = state["nav"].alive
+        elif hasattr(state["nav"], "running"):   # the pretend map is there while the "map" job runs
+            state["nav"].running = lambda: state["robot"].jobs.running("map")
         if b.name == "mock" and not ctrl.engineer_pin:
             ctrl.engineer_pin = MOCK_ENGINEER_PIN
         log.info("KIRO robot server %s, backend: %s", __version__, b.name)
@@ -588,22 +618,12 @@ def create_app(cfg: Config | None = None, base=None, robot: Robot | None = None)
     @app.get("/camera/{key}.mjpg")
     def camera(key: str, request: Request):
         require_login(request)
-        cam = state["robot"].cams.get(key) if state["robot"] else None
+        cam = state["nav"].depth if key == "depth" else state["robot"].cams.get(key) if state["robot"] else None
         if cam is None:
             raise HTTPException(404, "no such camera")
         if cam.paused_by:
             raise HTTPException(409, f"camera in use by {cam.paused_by}")
-
-        def stream():
-            cam.attach()
-            try:
-                for jpg in cam.frames():
-                    yield b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n"
-            finally:
-                cam.detach()
-
-        return StreamingResponse(stream(), media_type="multipart/x-mixed-replace; boundary=frame",
-                                 headers={"Cache-Control": "no-store"})
+        return WatchedStream(cam)
 
     def _studio_alive(request: Request, header_token: str):
         """Keeps a Studio stream open only while this login (or header token) is still the engineer.
@@ -759,6 +779,9 @@ def create_app(cfg: Config | None = None, base=None, robot: Robot | None = None)
                 if t == "drive":
                     ctrl.drive(cid, msg.get("x"), msg.get("y"), msg.get("z"), msg.get("en"),
                                msg.get("turbo"), msg.get("src", "none"))
+                elif t == "nav_hold":  # "Hold to move" for auto drive, about 10 per second while held: fast path
+                    hold = bool(msg.get("on")) and cid == ctrl.operator and not ctrl.estop
+                    state["base"].nav_hold(hold)
                 elif t == "ping":
                     ctrl.seen(cid)
                     await send(cid, {"t": "pong", "ts": msg.get("ts")})
@@ -843,6 +866,40 @@ def create_app(cfg: Config | None = None, base=None, robot: Robot | None = None)
             if ctrl.operator == cid:
                 state["robot"].event(who(cid), "disconnected while in control")
             ctrl.disconnect(cid)
+
+    @app.websocket("/ws/map")
+    async def ws_map(ws: WebSocket) -> None:
+        """The live map of the autonomous driving (navmap.py), for one page. View only: whatever a page sends here is
+        ignored. Its own connection and its own loop: a phone with a bad link gets fewer pictures and never holds up
+        the 20 Hz control loop."""
+        hdrs = {k.lower(): v for k, v in ws.headers.items()}
+        if not request_allowed(hdrs, True) or not ctrl.session_ok(ws.cookies.get(SESSION_COOKIE, "")):   # signed in, like the cameras
+            await ws.close(code=1008)
+            return
+        await ws.accept()
+        feed: navmap.Feed = state["nav"]
+
+        async def until_closed() -> None:
+            while (await ws.receive()).get("type") != "websocket.disconnect":
+                pass
+        closed = asyncio.create_task(until_closed())
+        seen: dict[str, int] = {}
+        last = 0.0
+        feed.watch(+1)
+        try:
+            while not closed.done():
+                now = time.monotonic()
+                texts = feed.fresh(seen) or (['{"t":"beat"}'] if now - last > 1.0 else [])  # nothing new: still connected
+                for text in texts:
+                    await asyncio.wait_for(ws.send_text(text), 10)
+                    last = now
+                await asyncio.sleep(0.1)
+        except (WebSocketDisconnect, RuntimeError, OSError, asyncio.TimeoutError):
+            pass
+        finally:
+            feed.watch(-1)
+            closed.cancel()
+            await _close(ws)
 
     app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
     return app

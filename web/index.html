@@ -74,6 +74,28 @@
           <label id="demo-camera-option" hidden><input type="checkbox" id="show-demo-camera"><span data-i18n="ui.demoCamera">Show simulated camera</span></label>
         </div>
       </details>
+      <div id="navmap" class="navmap"></div>
+      <div id="depthview" class="depth"><img alt="" data-i18n-aria="depth.view" hidden>
+        <div class="depth-foot"><span data-i18n="depth.near">Near</span><span>0.3 m</span><i class="sw"></i><span>4 m</span><span data-i18n="depth.far">Far</span><span id="depth-usb" class="warn"></span></div>
+      </div>
+      <!-- the map and the depth picture need the lidar and the depth camera switched on: here, by the operator -->
+      <div id="mapcard" class="mapcard" hidden>
+        <i class="ri-map-2-line"></i><b></b><span></span><pre hidden></pre>
+        <button id="map-btn" class="btn primary" type="button"><i class="ri-play-fill"></i><span></span></button>
+        <button id="map-drive" class="btn" type="button" hidden><i class="ri-steering-2-line"></i><span></span></button>
+      </div>
+      <!-- auto drive (map started with "Auto drive"): roam picks its own goals and drives by itself; Pause / Move switches it -->
+      <div id="autobar" class="autobar" hidden>
+        <span id="auto-text"></span>
+        <button id="roam-btn" class="btn" type="button"><i class="ri-route-line"></i><span></span></button>
+        <button id="hold-btn" class="btn primary hold" type="button"><i class="ri-play-fill"></i><span></span></button>
+      </div>
+      <div class="views">
+        <button type="button" id="map-off" class="off" data-i18n-title="map.stop" data-i18n-aria="map.stop" hidden><i class="ri-shut-down-line"></i></button>
+        <button type="button" class="on" data-view="cam"><i class="ri-camera-3-line"></i><span data-i18n="cam.top">Main camera</span></button>
+        <button type="button" data-view="depth"><i class="ri-contrast-drop-2-line"></i><span data-i18n="depth.view">Depth</span></button>
+        <button type="button" data-view="map"><i class="ri-map-2-line"></i><span data-i18n="nav.view">Live map</span><b class="dot"></b></button>
+      </div>
       <div class="inset glass">
         <div class="head"><span><i class="ri-radar-line"></i><span data-i18n="map">Map</span> <span id="scan-src" class="mute"></span></span><span id="pose" class="mute"></span></div>
         <canvas id="map" data-i18n-aria="aria.map" aria-label="Map"></canvas>
@@ -257,6 +279,7 @@
 <script src="i18n.js"></script>
 <script src="shared.js"></script>
 <script src="feetech.js"></script>
+<script src="navmap.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

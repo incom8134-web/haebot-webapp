@@ -34,6 +34,7 @@ The server sends speeds only while the operator is active. When driving ends it 
 | Page button | Job | Program | Devices |
 |---|---|---|---|
 | Start base | `base` | `run_base_teleop.sh --inner` (wheel node, lidar, guard, robot gamepad) | `/dev/so101_base`, `/dev/rplidar` |
+| Start the map | `map` | `map_runner.py`: `so101_nav autonav.launch.py drive:=false` and the Orbbec depth driver | `/dev/rplidar`, and `/dev/so101_base` if it is plugged in |
 | Teleop on | `teleop_<side>` | `lerobot-teleoperate` | follower and leader ports |
 | Fold / Hold / Release | `arm_<side>` | `arm_tuck.py --tuck / --hold / --release --yes` | follower ports |
 | Skill Run | `skill` | `run_policy.sh run <model> 20` | right follower, `cam:top`, `cam:right_wrist` |
@@ -46,6 +47,33 @@ The server sends speeds only while the operator is active. When driving ends it 
 Not jobs (short, one command each, under the servo-probe lock): servo tester commands (`servo_tool.py`, reusing `so101_servo_tester.Bus`) and quick / typed commands (published on `/voice/say` for the old voice node).
 
 Health (`servo_probe.py`) runs every 6 s as a short separate process with a time limit, because the servo SDK can hang on a stuck USB board.
+
+## Live map and depth picture
+
+`so101_nav` (its own ROS package in `~/ros2_ws/src`) builds a 3D map from the lidar and the Gemini depth camera and drives around obstacles. The page's "Start the map" button starts it in its view-only mode (`map_runner.py`, below); driving by itself is started in a terminal with `run_autonav.sh --drive`, never by this server. `robot_server/navmap.py` listens to its topics on the server's own ROS node and `web/navmap.js` draws them in the main view of the control page ("Live map", WebGL2, no library). `http://<robot>:8080/#map` opens the map large.
+
+- The map has its own WebSocket, `/ws/map`. It only sends; whatever a page sends there is ignored. A viewer with a bad link gets fewer pictures and never holds up the 20 Hz control loop on `/ws`.
+- The map topics are received only while somebody looks. Always received: `/surround/status` and `/drive_gate/status` (one or two short lines per second), which tell the page that `so101_nav` runs (`nav` in the `state` message).
+- `so101_nav` has the wheel board while it runs. So the server refuses to start the base (or a wheel step of the check wizard), and its servo check every 6 s leaves that board alone, also in the seconds before `so101_nav` talks.
+- E-STOP reaches it through `/e_stop`: its drive gate sends speed 0 and forgets the goal, the program stays on. The server then watches the measured speed (`/odom`). Only if a wheel still turns after 1.5 s, or no speed comes in, `wheel_stop.py` switches the wheels off as after a normal base stop.
+
+- The depth picture is `GET /camera/depth.mjpg` (640 wide, 8 fps): red 0.3 m, blue 4 m, black not measured, with the distance in the middle and to the nearest thing. It shows the driver's `/camera/depth/image_raw`, whoever started the driver. `depth` in the `state` message tells that the camera sends.
+
+`map_runner.py` starts the programs and looks after them:
+
+- `drive:=false`: the autonomous driving cannot turn a wheel, whatever goal comes. With the wheel board plugged in, the wheel program of `so101_nav` runs and the person drives with the sticks. Without it, or when the wheels do not answer (12 V off), it sends "the robot stands still" (`/odom` and its transform), because the map needs a place for the robot.
+- Depth driver: 848x480 at 15 fps on USB 3, 10 fps on USB 2. When no picture comes, the page's colour picture is paused (both can be too much for one USB 2 connection), then smaller pictures are tried. A camera that is re-plugged or hangs is started again.
+- No lidar scan for 15 s: `so101_nav` is started again, twice at most, then the map ends with the reason on the page.
+
+| `t` on `/ws/map` | Fields | How often |
+|---|---|---|
+| `info` | `on`, `ready`, `mode`, `blocked`, `lidar_hz`, `depth_hz`, `robot` (size in m), `laser` | when something changes |
+| `pose` | `x`, `y`, `th` on the map | 10 per second |
+| `grid` | `w`, `h`, `res`, `x0`, `y0`, `cells`: runs of `u` unknown, `f` free, `t` taken, each with a count in base 36 | 2 per second |
+| `vox` | `n`, `cols`: base64, 8 bytes per column (cell x, cell y as int16, 25 layers of 5 cm as bits) | 2 per second |
+| `path` | `xy` in cm, last point = goal, `th` | when it changes |
+| `front` | `xy` in cm: what the lidar sees now | 5 per second |
+| `beat` | | when nothing changed for 1 s |
 
 ## Messages on the WebSocket
 
@@ -61,6 +89,7 @@ All messages are JSON with a field `t`.
 | `estop` | `on` | Anyone may send `true`. Only the operator may send `false` |
 | `ping` | `ts` | Measures the link delay |
 | `base` | `on` | Start or stop the wheel stack (operator) |
+| `map` | `on` | Start or stop lidar, depth camera and live map (operator) |
 | `teleop` | `side` (`right`, `left`, `both`), `on` | Leader to follower (operator) |
 | `arm` | `side`, `action` (`fold`, `hold`, `release`) | Arm pose (operator) |
 | `skill` | `name`, `on` | Run or stop a trained model (operator) |
@@ -115,4 +144,4 @@ The server answers on HTTPS only (port 8080, self-made certificate unless `KIRO_
 
 ## Camera
 
-`GET /camera/<key>.mjpg` streams 480x360 JPEG at 10 fps (about 2 Mbit/s) to a signed-in browser. Devices come from the old `cams_config.load()`. A camera is open only while someone watches.
+`GET /camera/<key>.mjpg` streams 480x360 JPEG at 10 fps (about 2 Mbit/s) to a signed-in browser; `depth` is the depth picture (see "Live map and depth picture"). Devices come from the old `cams_config.load()`. A camera is open only while someone watches.

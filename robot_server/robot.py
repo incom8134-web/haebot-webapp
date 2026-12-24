@@ -5,6 +5,8 @@ old code folder (KIRO_SO101_DIR, default ~/so101) exactly as the old Tkinter
 app did, with stdin closed and output captured for the page:
 
   base      run_base_teleop.sh --inner      wheel node + lidar guard + robot gamepad
+  map       so101_nav autonav.launch.py     lidar + depth camera + live map (map_runner.py); view only, or auto drive
+  roam      ros2 run so101_nav roam         auto drive picks its own goals in the room (needs the map with auto drive)
   teleop    lerobot-teleoperate             leader arm -> follower arm
   fold/...  arm_tuck.py --tuck|--hold|--release
   skill     run_policy.sh run <model> <s>   trained ACT model on the right arm
@@ -39,7 +41,9 @@ from . import board_fix
 from .leadermath import JOINTS, apply_offsets, leader_to_target, load_offsets, pick_leader
 from .jobs import Jobs, JobSpec
 from .lidar_setup import LidarSetup, Result, bin_start, env_get, env_update, mask_str, parse_mask
+from .navmap import launcher_runs
 from .recorder import Recorder
+from .servo_probe import users
 from .setup import CALIB_JOB, MOVE_JOB, RobotSetup
 from .stopmeter import StopMeter, csv_lines
 from .training import Training
@@ -256,6 +260,10 @@ class Robot:
         threading.Thread(target=self._joints_loop, name="joints", daemon=True).start()
         self.lidar_setup = LidarSetup(self._lidar_grab, self._lidar_save)
         self._lidar_restart_t = 0.0  # last time the wheel program was restarted because the lidar went quiet
+        self.nav_alive = lambda: False  # so101_nav (the live map or the autonomous driving) talks: set by main.py
+        self.map_info: dict[str, str] = {}  # what map_runner.py told: usb, depth, wheels, fail
+        self.map_drive = False  # the map runs with auto drive: so101_nav may move the wheels (while "Hold to move" is held)
+        self.roam_text = ""     # last status line of the roam program
         self.refresh_cameras()
         self.rec = Recorder(self)
         self.train = Training(self)
@@ -360,6 +368,10 @@ class Robot:
         try:
             if self._stop.is_set():  # the server is shutting down: nothing new may start
                 return False, "Server is stopping."
+            if not self.mock and PORT["base"] in spec.uses and not self.jobs.busy(spec.uses) and (self._nav_on() or users(PORT["base"])):
+                # A program in a terminal has the wheels. A second one on the same board would give them a second speed,
+                # and the base launcher would also stop the lidar program of the first one
+                return False, "WHEELS_IN_USE"
             ok, msg = self.jobs.start(name, spec)
         finally:
             if serial:
@@ -367,6 +379,13 @@ class Robot:
         if ok:
             self.event(who, f"started {spec.label or name}")
         return ok, msg
+
+    def _nav_on(self) -> bool:
+        """so101_nav (the live map, or the autonomous driving from a terminal) has the wheels, or is about to take them"""
+        j = self.jobs.get("map")
+        if j and j.running:             # started from the page: it uses the wheels only if their board was there
+            return PORT["base"] in j.spec.uses
+        return self.nav_alive() or launcher_runs(PORT["base"])
 
     def _timed_stop(self, name: str, who: str) -> tuple[bool, str]:
         """Stop a program and note how long it took to end (tests E3 and E6: within 2 s)."""
@@ -585,6 +604,8 @@ class Robot:
             return self._timed_stop("base", who)
         if self._missing(["base"]):
             return False, "Wheel board /dev/so101_base not found. Check USB and 12 V power."
+        if self.jobs.running("map"):
+            return False, "MAP_ON"
         if not self.mock and self.obstacle_stop_on() and not self._wait_for("/dev/rplidar", 5.0):
             # Without it the launcher silently starts the guard in pass mode: no obstacle stop at all (test R3)
             return False, "LIDAR_MISSING"
@@ -607,6 +628,91 @@ class Robot:
         if env_get(text, "STRICT_RULES") == "1" and parse_mask(env_get(text, "LIDAR_MASK")):
             env.update(TOUCH_DIST="0.10", COVERED_RATIO="0.4")
         return env
+
+    # ------------------------------------------------------------- live map
+    def live_map(self, on: bool, who: str, drive: bool = False) -> tuple[bool, str]:
+        """The page's map and depth views: lidar, depth camera and so101_nav (map_runner.py). Without `drive` the
+        autonomous driving cannot move the wheels. With the wheel board plugged in its wheel program runs too, so the
+        person drives by hand while the map grows; E-STOP works on it as on a run from a terminal. With `drive`
+        so101_nav may drive to goals (roam) while the operator holds "Hold to move" (its drive gate, like the gamepad's
+        RB); so101_nav itself stays view only until the robot is measured and the lidar set up."""
+        if not on:
+            self._stop_job("roam", who)
+            return self._stop_job("map", who)
+        if self.jobs.running("base"):
+            return False, "MAP_BASE_ON"
+        if not self.jobs.running("map") and self.nav_alive():
+            return False, "MAP_THERE"
+        wheels = not self._missing(["base"])
+        if drive and not wheels:
+            return False, "MAP_NO_WHEELS"
+        if self.mock:
+            cmd = self._mock_cmd("live map")
+        else:
+            if not os.path.exists("/dev/rplidar"):
+                return False, "MAP_NO_LIDAR"
+            if not self.jobs.busy(frozenset({"/dev/rplidar"})) and users("/dev/rplidar"):
+                return False, "MAP_LIDAR_BUSY"
+            if not Path("~/ros2_ws/install/so101_nav").expanduser().is_dir():
+                return False, "MAP_NOT_INSTALLED"
+            cmd = ["bash", "-c", ROS_SETUP + f'exec python3 -P "{HERE / "map_runner.py"}"' + (f" --wheels {PORT['base']}" if wheels else "")
+                   + (" --drive" if drive else "")]
+        self.map_info, self.map_drive = {}, drive
+        uses = frozenset({"/dev/rplidar"} | ({PORT["base"]} if wheels else set()))
+        return self._start("map", JobSpec(cmd, uses, label="live map", stop_wait=15.0, on_line=self._map_line), who)
+
+    def roam(self, on: bool, who: str, area: float = 3.0) -> tuple[bool, str]:
+        """Auto drive picks its own goals within `area` m of where it starts (so101_nav's roam) and drives there around
+        obstacles. Only with the map on in auto drive, or so101_nav started outside the page (terminal, desktop GUI): its
+        drive gate decides then whether the wheels may move. It ends by itself on E-STOP, the gamepad's B or a person driving."""
+        if not on:
+            return self._stop_job("roam", who)
+        if not (self.map_drive if self.jobs.running("map") else self.nav_alive()):
+            return False, "ROAM_NO_DRIVE"
+        area = max(1.0, min(8.0, float(area)))
+        cmd = self._mock_cmd("roam") if self.mock else ["bash", "-c", ROS_SETUP + f"exec ros2 run so101_nav roam --area {area:.1f}"]
+        self.roam_text = ""
+        return self._start("roam", JobSpec(cmd, frozenset(), label="roam", stop_wait=6.0, on_line=self._roam_line), who)
+
+    def _roam_line(self, line: str) -> None:
+        if line.startswith("[roam] "):
+            self.roam_text = line[7:][:200]
+
+    def _map_line(self, line: str) -> None:
+        if not line.startswith("[map] "):
+            return
+        key, _, value = line[6:].partition(" ")
+        self.map_info[key] = value
+        j, top = self.jobs.get("map"), self.jobs.holders.get("cam:top")
+        if key == "colour" and j and top:   # the depth camera needs the colour camera's share of the USB connection, or gives it back
+            has = "cam:top" in j.spec.uses
+            if value == "off" and not has and not self.jobs.busy(frozenset({"cam:top"})):
+                j.spec.uses |= {"cam:top"}  # from here on like any program that uses the camera: freed when it ends
+                top[0]()
+            elif value == "on" and has:
+                j.spec.uses -= {"cam:top"}
+                top[1]()
+
+    def nav_setup(self) -> dict:
+        """What so101_nav needs before auto drive may move the wheels; without it its launch stays view only:
+        the robot measured (autonav_robot.yaml, measured: true) and the lidar set up (LIDAR_MASK, Studio)"""
+        try:
+            text = (Path(self.cfg.so101_dir).expanduser() / "config" / "autonav_robot.yaml").read_text()
+            measured = any(line.split("#")[0].replace(" ", "") == "measured:true" for line in text.splitlines())
+        except OSError:
+            measured = False
+        return {"measured": measured, "mask": bool(self.cfg.lidar_mask())}
+
+    def map_view(self) -> dict:
+        """For the page: is the live map on, what runs with it (None = not known yet), and why it ended by itself"""
+        j, info = self.jobs.get("map"), self.map_info
+        on = bool(j and j.running)
+        return {"on": on, "s": round(time.time() - j.started) if on else 0,
+                "usb": int(info["usb"]) if info.get("usb", "").isdigit() else None,
+                "depth": {"on": True, "off": False}.get(info.get("depth")), "wheels": {"on": True, "off": False}.get(info.get("wheels")),
+                "board": not self._missing(["base"]), "drive": self.map_drive if on else self.nav_alive(),
+                "roam": {"on": self.jobs.running("roam"), "text": self.roam_text}, "setup": self.nav_setup(),
+                "fail": None if not j or on or j.asked else info.get("fail", "ERROR")}
 
     # --------------------------------------------------------------- teleop
     def teleop(self, side: str, on: bool, who: str) -> tuple[bool, str]:
@@ -1366,7 +1472,7 @@ class Robot:
             killed = self.jobs.kill(names)
             stopped: list[str] = []
             t = threading.Thread(target=lambda: stopped.extend(
-                self.jobs.stop_all(lambda j: j.name in ("voice", "wizard", "base"))), daemon=True)
+                self.jobs.stop_all(lambda j: j.name in ("voice", "wizard", "base", "roam"))), daemon=True)
             t.start()                       # wheels stop while the arms are being held
             held = self._hold_arms(sorted(sides)) if sides and not self.mock else ""
             t.join()
@@ -1414,6 +1520,8 @@ class Robot:
             return ""
         if self.jobs.running("base"):
             return "wheel check skipped: the wheel program is still stopping"
+        if self.nav_alive() and self._nav_stopped():
+            return "wheels checked: stopped (autonomous driving)"
         with self.bus_lock:
             try:
                 r = subprocess.run([sys.executable, str(HERE / "wheel_stop.py"), PORT["base"]],
@@ -1427,6 +1535,19 @@ class Robot:
         if res.get("turning"):
             return "wheels " + ", ".join(map(str, res["turning"])) + " were still turning: switched off"
         return "wheels checked: stopped" if res.get("ok") else "wheel check: " + res.get("msg", "some wheels did not answer")
+
+    def _nav_stopped(self, wait: float = 1.5) -> bool:
+        """After an E-STOP while the autonomous driving (so101_nav) has the wheels: it stops them itself (its drive
+        gate listens to /e_stop) and stays on. Watch the measured wheel speed instead of opening its board a second
+        time: that would disturb it. False = still turning after `wait` seconds or no speed comes in: check the board."""
+        end, still = time.monotonic() + wait, 0
+        while time.monotonic() < end:
+            o = self.ros.odom() if self.ros is not None else None
+            still = still + 1 if o and max(abs(o["vx"]), abs(o["vy"])) < 0.01 and abs(o["wz"]) < 0.03 else 0
+            if still >= 4:
+                return True
+            time.sleep(0.05)
+        return False
 
     def _hold_arms(self, sides: list[str]) -> str:
         """Freeze follower arms where they are, with the old arm_tuck.py --hold."""
@@ -1546,17 +1667,23 @@ class Robot:
             return self.health.get("boards", {})
         with self.bus_lock:  # no job can start while the probe reads
             skip = [k for k, dev in PORT.items() if self.jobs.busy(frozenset({dev}))]
+            nav = self._nav_on()  # its wheel program gives up when somebody else reads the board while it starts
             try:
-                r = subprocess.run([sys.executable, str(HERE / "servo_probe.py"), "--skip", ",".join(skip) or "-"],
+                r = subprocess.run([sys.executable, str(HERE / "servo_probe.py"), "--skip", ",".join(skip + ["base"] * nav) or "-"],
                                    capture_output=True, text=True, timeout=8)
-                return json.loads(r.stdout or "{}").get("boards", {})
+                boards = json.loads(r.stdout or "{}").get("boards", {})
+                if nav and "base" in boards:
+                    boards["base"]["by"] = "so101_nav"
+                return boards
             except subprocess.TimeoutExpired as e:
                 # A hung USB board (open() never returns) makes every probe take the full 8 s while holding
                 # bus_lock, and then the other arm cannot start either. Pause the probes for a minute.
                 self._probe_quiet_until = time.monotonic() + 60
                 log.warning("servo probe timed out (a USB board is not answering); probes paused for 60 s")
-                # find the board that hangs and re-plug it (in the background: the lock is free meanwhile)
-                threading.Thread(target=self.fix_boards, args=([k for k in PORT if k not in skip], "server"), daemon=True).start()
+                # find the board that hangs and re-plug it (in the background: the lock is free meanwhile);
+                # never the wheel board while so101_nav drives with it
+                threading.Thread(target=self.fix_boards, args=([k for k in PORT if k not in skip and not (nav and k == "base")], "server"),
+                                 daemon=True).start()
                 return {"_error": str(e)[:80]}
             except ValueError as e:
                 return {"_error": str(e)[:80]}
@@ -1620,7 +1747,7 @@ class Robot:
                          "simulated": str(c.get("device") or "").startswith("mock:"),
                          **{k: status[k] for k in ("live", "fps_real", "paused_by", "error") if k in status}})
         return {
-            "t": "robot", "mock": self.mock, "jobs": jobs, "health": self.health, "cams": cams,
+            "t": "robot", "mock": self.mock, "jobs": jobs, "health": self.health, "cams": cams, "map": self.map_view(),
             "models": self.models(), "voice": self.voice_text(), "voice_models": self.voice_models(), "voice_lang": self.voice_lang, "voice_step": self.voice_step, "voice_mic": self.voice_mic, "voice_rx": {"age": round(time.monotonic() - self.voice_rx_t, 1) if self.voice_rx_t else None},
             "left_arm_ok": self.cfg.left_arm_ok, "lidar": os.path.exists("/dev/rplidar"),
             "estop_fold": self.estop_fold_state(), "skill_s": getattr(self, "_skill_secs", self.cfg.skill_seconds), "skill_series": self.skill_series,
