@@ -636,7 +636,7 @@ def test_live_map_says_why_it_cannot_start(robot, lidar, tmp_path, monkeypatch):
 
 def test_what_the_map_program_tells_reaches_the_page(robot, lidar):
     assert robot.map_view() == {"on": False, "s": 0, "usb": None, "depth": None, "wheels": None, "board": True, "fail": None,
-                                "drive": False, "roam": {"on": False, "text": ""}}
+                                "drive": False, "roam": {"on": False, "text": ""}, "setup": {"measured": False, "mask": False}}
     robot.live_map(True, "test")
     for line in ("[map] usb 480", "[map] depth on", "[map] wheels off", "[surround-7] something else", "[map] usb 5000"):
         robot._map_line(line)
@@ -663,8 +663,23 @@ def test_auto_drive_needs_the_wheels_and_roam_needs_auto_drive(robot, lidar):
     assert robot.map_view()["roam"] == {"on": True, "text": "가는 중: (1.0, 0.5), 1.1 m"}
     robot.live_map(False, "test")                                            # the map off ends roaming too
     assert not robot.jobs.running("roam") and not robot.map_view()["drive"]
+    robot.nav_alive = lambda: True                               # so101_nav started in a terminal or the desktop GUI
+    assert robot.map_view()["drive"] and robot.roam(True, "test")[0]
+    robot.roam(False, "test")
+    robot.nav_alive = lambda: False
     Path(PORT["base"]).unlink()
     assert robot.live_map(True, "test", drive=True) == (False, "MAP_NO_WHEELS")
+
+
+def test_the_page_knows_what_auto_drive_still_needs(robot, tmp_path):
+    cfg = tmp_path / "so101" / "config"
+    cfg.mkdir(parents=True, exist_ok=True)
+    assert robot.nav_setup() == {"measured": False, "mask": False}
+    (cfg / "autonav_robot.yaml").write_text("# measured: true is set after measuring\nmeasured: false\n")
+    (cfg / "lidar.env").write_text("LASER_YAW=1.17\nLIDAR_MASK=-180:0.23\n")
+    assert robot.nav_setup() == {"measured": False, "mask": True}
+    (cfg / "autonav_robot.yaml").write_text("measured: true   # 2026-12-24\n")
+    assert robot.nav_setup() == {"measured": True, "mask": True}
 
 
 def test_the_colour_picture_makes_room_for_the_depth_camera_and_comes_back(robot, lidar):

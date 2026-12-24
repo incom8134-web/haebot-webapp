@@ -344,14 +344,19 @@ holdBtn.addEventListener("contextmenu", (e) => e.preventDefault());
 window.addEventListener("blur", () => hold(false));
 document.addEventListener("visibilitychange", () => { if (document.hidden) hold(false); });
 function showAutoBar() {
-  const m = mapJob(), r = m.roam || {}, on = !!(m.on && m.drive && isOperator() && mainView.dataset.view === "map");
+  const m = mapJob(), r = m.roam || {}, set = m.setup || {};
+  const on = !!((m.drive || (m.on && m.board)) && isOperator() && mainView.dataset.view === "map");
   $("autobar").hidden = !on;
-  holdBtn.disabled = !on || !!(state.server && state.server.estop);
+  holdBtn.disabled = !on || !m.drive || !!(state.server && state.server.estop);
   if (holdBtn.disabled) hold(false);
   if (!on) return;
+  $("roam-btn").hidden = holdBtn.hidden = !m.drive;                // a view-only map: only how to switch
   setBtn($("roam-btn"), t(r.on ? "auto.roam.stop" : "auto.roam"));
   setBtn(holdBtn, t("auto.hold"));
-  $("auto-text").textContent = r.on ? (r.text || t("auto.roam.starting")) : t("auto.ready");
+  const need = [!set.measured && t("auto.need.meas"), !set.mask && t("auto.need.mask")].filter(Boolean);
+  $("auto-text").textContent = !m.drive ? t("auto.viewmap")
+    : (need.length ? t("auto.notready", { what: need.join(", ") }) + " " : "") + (r.on ? (r.text || t("auto.roam.starting")) : t("auto.ready"));
+  $("auto-text").className = m.drive && need.length ? "warn" : "";
 }
 
 /* The depth picture (/camera/depth.mjpg), only while it is looked at and the camera sends. It always flickers a little:

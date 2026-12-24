@@ -571,10 +571,11 @@ class Robot:
 
     def roam(self, on: bool, who: str, area: float = 3.0) -> tuple[bool, str]:
         """Auto drive picks its own goals within `area` m of where it starts (so101_nav's roam) and drives there around
-        obstacles. Only with the map on in auto drive. It ends by itself on E-STOP, the gamepad's B or a person driving."""
+        obstacles. Only with the map on in auto drive, or so101_nav started outside the page (terminal, desktop GUI): its
+        drive gate decides then whether the wheels may move. It ends by itself on E-STOP, the gamepad's B or a person driving."""
         if not on:
             return self._stop_job("roam", who)
-        if not (self.jobs.running("map") and self.map_drive):
+        if not (self.map_drive if self.jobs.running("map") else self.nav_alive()):
             return False, "ROAM_NO_DRIVE"
         area = max(1.0, min(8.0, float(area)))
         cmd = self._mock_cmd("roam") if self.mock else ["bash", "-c", ROS_SETUP + f"exec ros2 run so101_nav roam --area {area:.1f}"]
@@ -600,6 +601,16 @@ class Robot:
                 j.spec.uses -= {"cam:top"}
                 top[1]()
 
+    def nav_setup(self) -> dict:
+        """What so101_nav needs before auto drive may move the wheels; without it its launch stays view only:
+        the robot measured (autonav_robot.yaml, measured: true) and the lidar set up (LIDAR_MASK, Studio)"""
+        try:
+            text = (Path(self.cfg.so101_dir).expanduser() / "config" / "autonav_robot.yaml").read_text()
+            measured = any(line.split("#")[0].replace(" ", "") == "measured:true" for line in text.splitlines())
+        except OSError:
+            measured = False
+        return {"measured": measured, "mask": bool(self.cfg.lidar_mask())}
+
     def map_view(self) -> dict:
         """For the page: is the live map on, what runs with it (None = not known yet), and why it ended by itself"""
         j, info = self.jobs.get("map"), self.map_info
@@ -607,8 +618,8 @@ class Robot:
         return {"on": on, "s": round(time.time() - j.started) if on else 0,
                 "usb": int(info["usb"]) if info.get("usb", "").isdigit() else None,
                 "depth": {"on": True, "off": False}.get(info.get("depth")), "wheels": {"on": True, "off": False}.get(info.get("wheels")),
-                "board": not self._missing(["base"]), "drive": on and self.map_drive,
-                "roam": {"on": self.jobs.running("roam"), "text": self.roam_text},
+                "board": not self._missing(["base"]), "drive": self.map_drive if on else self.nav_alive(),
+                "roam": {"on": self.jobs.running("roam"), "text": self.roam_text}, "setup": self.nav_setup(),
                 "fail": None if not j or on or j.asked else info.get("fail", "ERROR")}
 
     # --------------------------------------------------------------- teleop
