@@ -3,7 +3,8 @@
 
   ~/lerobot-venv/bin/python ~/Desktop/kiro-webapp/calibration_and_motor_setup/calibrate_arm.py
 
-It asks which arm (right / left) and which board, then what to do:
+It asks which arm (right / left), then finds its board: unplug the arm board's USB cable and plug it back in
+(like lerobot-find-port), and a board without the arm's name gets it. Then what to do:
   1) check   compare the calibration stored in the motors with the calibration file. Writes nothing
   2) copy    the motors are already calibrated (for example on another computer): write the file from the
              motors. No hand moves
@@ -22,6 +23,8 @@ import time
 if os.environ.pop("PYTHONPATH", None):              # ROS 2 paths must not leak into the LeRobot venv
     os.execv(sys.executable, [sys.executable] + sys.argv)
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from find_board import find_by_unplug, name_board, names as fb_names  # noqa: E402
 from lerobot.motors import MotorCalibration  # noqa: E402
 from lerobot.motors.feetech import OperatingMode  # noqa: E402
 from lerobot.robots.so_follower import SO101Follower, SO101FollowerConfig  # noqa: E402
@@ -38,9 +41,22 @@ def ask(q):
 
 
 def pick_port(arm):
-    named = f"/dev/so101_{arm}_follower"
-    if os.path.exists(named) and ask(f"Use {named}? (Enter = yes, n = choose another board) ") != "n":
-        return named
+    """Unplug the arm's board to find it (find_board.py); Ctrl+C or nothing unplugged: choose from a list.
+    A board without the arm's name gets it, so the robot finds the arm later."""
+    try:
+        board = find_by_unplug(f"{arm} arm's")
+    except KeyboardInterrupt:
+        print()
+        board = None
+    if board:
+        name = fb_names().get(os.path.realpath(board))
+        if name and name != f"so101_{arm}_follower":     # another arm's or a leader's board: never touch it
+            sys.exit(f"That board is {name}, not the {arm} arm. Start again and unplug the {arm} arm's board.")
+        if not name:
+            print(f"This board has no name yet. The robot looks for the {arm} arm at /dev/so101_{arm}_follower.")
+            if ask(f"Name it the {arm} arm now? (Enter = yes, n = no) ") != "n":
+                name_board(f"{arm}_follower", board)
+        return board
     boards = [p for p in sorted(glob.glob("/dev/serial/by-id/*")) if "1a86" in p]
     if not boards:
         sys.exit("No servo board found. Check its USB cable.")
