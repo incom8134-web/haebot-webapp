@@ -22,6 +22,10 @@ import signal
 import sys
 import time
 
+VENV_PY = os.path.expanduser("~/lerobot-venv/bin/python")
+if not sys.prefix.endswith("lerobot-venv") and not sys.prefix.endswith("lerobot-venv-061") and os.path.exists(VENV_PY):
+    os.environ.pop("PYTHONPATH", None)               # started with plain "python": go on in LeRobot's own Python
+    os.execv(VENV_PY, [VENV_PY] + sys.argv)
 if os.environ.pop("PYTHONPATH", None):              # ROS 2 paths must not leak into the LeRobot venv
     os.execv(sys.executable, [sys.executable] + sys.argv)
 sys.path.insert(0, os.path.expanduser(os.environ.get("KIRO_SO101_DIR", "~/so101")))
