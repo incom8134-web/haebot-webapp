@@ -44,11 +44,11 @@
         <button id="map-btn" class="btn primary" type="button"><i class="ri-play-fill"></i><span></span></button>
         <button id="map-drive" class="btn" type="button" hidden><i class="ri-steering-2-line"></i><span></span></button>
       </div>
-      <!-- auto drive (map started with "Auto drive"): roam picks its own goals; it moves only while "Hold to move" is held -->
+      <!-- auto drive (map started with "Auto drive"): roam picks its own goals and drives by itself; Pause / Move switches it -->
       <div id="autobar" class="autobar" hidden>
         <span id="auto-text"></span>
         <button id="roam-btn" class="btn" type="button"><i class="ri-route-line"></i><span></span></button>
-        <button id="hold-btn" class="btn primary hold" type="button"><i class="ri-hand"></i><span></span></button>
+        <button id="hold-btn" class="btn primary hold" type="button"><i class="ri-play-fill"></i><span></span></button>
       </div>
       <div class="views">
         <button type="button" id="map-off" class="off" data-i18n-title="map.stop" data-i18n-aria="map.stop" hidden><i class="ri-shut-down-line"></i></button>

@@ -84,6 +84,7 @@ function connect() {
     else if (m.t === "pong") { state.rtt = performance.now() - m.ts; renderLink(); }
     else if (m.t === "note") {
       if (m.about === "map") { mapErr = m.ok ? "" : m.msg; showMapCard(); showAutoBar(); }   // shown where the button is
+      if (m.about === "roam" && !m.ok) hold(false);
       if (m.about !== "map" || !m.ok) showNote(m.msg, !m.ok);
     }
   };
@@ -325,23 +326,23 @@ function showMapCard() {
   setBtn(drv, t("map.drive"));
 }
 
-/* Auto drive: the map started with "drive"; "Roam" lets so101_nav pick its own goals around the obstacles, and the robot
-   moves only while "Hold to move" is held (like the gamepad's RB): 10 messages a second, none for 0.5 s = it stops. */
+/* Auto drive: the map started with "drive"; "Roam" lets so101_nav pick its own goals around the obstacles and the robot
+   moves by itself at once (user's choice 24 Dec 2026: one click, no holding). "Pause" / "Move" switches it. While it moves
+   the page sends nav_hold 10 times a second (like holding the gamepad's RB): a lost connection, a locked phone or
+   leaving the page sends none, and after 0.5 s the robot stops. E-STOP and the gamepad's B stop it as before. */
 $("map-drive").addEventListener("click", () => { mapErr = ""; mapAsked = performance.now(); send({ t: "map", on: true, drive: true }); showMapCard(); });
-$("roam-btn").addEventListener("click", () => send({ t: "roam", on: !(mapJob().roam || {}).on, area: 3 }));
+$("roam-btn").addEventListener("click", () => { const on = !(mapJob().roam || {}).on; send({ t: "roam", on, area: 3 }); hold(on); });
 const holdBtn = $("hold-btn");
 let holdTimer = null;
 function hold(on) {
   if (!!holdTimer === on) return;
   clearInterval(holdTimer); holdTimer = null;
   holdBtn.classList.toggle("held", on);
+  setBtn(holdBtn, t(on ? "auto.pause" : "auto.hold"), on ? "ri-pause-fill" : "ri-play-fill");
   send({ t: "nav_hold", on });
   if (on) holdTimer = setInterval(() => send({ t: "nav_hold", on: true }), 100);
 }
-holdBtn.addEventListener("pointerdown", (e) => { e.preventDefault(); if (holdBtn.disabled) return; holdBtn.setPointerCapture(e.pointerId); hold(true); });
-for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) holdBtn.addEventListener(ev, () => hold(false));
-holdBtn.addEventListener("contextmenu", (e) => e.preventDefault());
-window.addEventListener("blur", () => hold(false));
+holdBtn.addEventListener("click", () => { if (!holdBtn.disabled) hold(!holdTimer); });
 document.addEventListener("visibilitychange", () => { if (document.hidden) hold(false); });
 // so101_nav's roam says what it does in Korean; on the English page the known lines are translated
 const ROAM_EN = [[/^시작: 자율주행을 기다리는 중$/, "starting: waiting for auto drive"], [/^끝: 자율주행이 켜져 있지 않습니다.*/, "ended: auto drive is not on"],
@@ -350,7 +351,8 @@ const ROAM_EN = [[/^시작: 자율주행을 기다리는 중$/, "starting: waiti
   [/^갈 곳을 찾는 중$/, "looking for a place to go"], [/^둘러보는 중 \((\d+)\/8\)$/, "looking around ($1/8)"],
   [/^목표를 받지 않았습니다, 다시$/, "goal refused, trying again"], [/^가는 중: \((.+)\), ([\d.]+) m$/, "going to ($1), $2 m"],
   [/^2분 동안 못 가서 다른 곳으로$/, "could not get there in 2 min, trying elsewhere"], [/^도착$/, "arrived"],
-  [/^끝: 다른 곳에서 멈췄습니다.*/, "ended: stopped elsewhere (E-STOP, gamepad B, a person drove, cancel). Press Roam again"],
+  [/^끝: 다른 곳에서 멈췄습니다.*/, "ended: stopped elsewhere (E-STOP, gamepad B, cancel). Press Roam again"],
+  [/^사람이 조종하는 중: .*/, "you are driving: it carries on 2 s after you let go"], [/^이어서 돌아다닙니다$/, "roaming again"],
   [/^멈춰 있는 동안 목표가 끝나서 다시 찾습니다$/, "the goal ended while paused, finding a new one"], [/^못 갔습니다 \((\d)\/5\)$/, "could not get there ($1/5)"],
   [/^끝: 5번 연달아 못 갔습니다 \(막힘\)$/, "ended: failed 5 times in a row (blocked)"], [/^끝: 꺼짐$/, "ended: switched off"], [/^꺼짐$/, "off"]];
 function roamText(s) {
@@ -358,8 +360,11 @@ function roamText(s) {
   const hit = ROAM_EN.find(([re]) => re.test(s));
   return hit ? s.replace(hit[0], hit[1]) : s;
 }
+let roamWas = false;
 function showAutoBar() {
   const m = mapJob(), r = m.roam || {}, set = m.setup || {};
+  if (roamWas && !r.on) hold(false);                               // roaming ended (by itself, E-STOP, gamepad B): moving too
+  roamWas = !!r.on;
   const on = !!((m.drive || (m.on && m.board)) && isOperator() && mainView.dataset.view === "map");
   $("autobar").hidden = !on;
   holdBtn.disabled = !on || !m.drive || !!(state.server && state.server.estop);
@@ -367,7 +372,7 @@ function showAutoBar() {
   if (!on) return;
   $("roam-btn").hidden = holdBtn.hidden = !m.drive;                // a view-only map: only how to switch
   setBtn($("roam-btn"), t(r.on ? "auto.roam.stop" : "auto.roam"));
-  setBtn(holdBtn, t("auto.hold"));
+  setBtn(holdBtn, t(holdTimer ? "auto.pause" : "auto.hold"), holdTimer ? "ri-pause-fill" : "ri-play-fill");
   const need = [!set.measured && t("auto.need.meas"), !set.mask && t("auto.need.mask")].filter(Boolean);
   $("auto-text").textContent = !m.drive ? t("auto.viewmap")
     : (need.length ? t("auto.notready", { what: need.join(", ") }) + " " : "") + (r.on ? (roamText(r.text) || t("auto.roam.starting")) : t("auto.ready"));
