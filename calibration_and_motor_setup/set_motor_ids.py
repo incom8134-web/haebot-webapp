@@ -3,14 +3,14 @@
 
   ~/lerobot-venv/bin/python ~/Desktop/kiro-webapp/calibration_and_motor_setup/set_motor_ids.py
 
-It asks which part (right arm, left arm, wheels), then finds its board: unplug the board's USB cable and plug it
+It asks which part (right arm, left arm, right leader, left leader, wheels), then finds its board: unplug the board's USB cable and plug it
 back in (like lerobot-find-port). Then it asks for each motor in turn:
 plug in that motor's cable, the script sees the new motor and writes its number at once.
 New motors from the factory all have ID 1. Two motors on one ID answer over each other, so only ONE new
 motor may be plugged in at a time. Motors that already have their number are kept.
 Nothing moves: torque is switched off when an ID is written.
 
-  Arm:    6 gripper, 5 wrist roll, 4 wrist flex, 3 elbow, 2 shoulder lift, 1 shoulder pan (ID 1 last)
+  Arm and leader arm:  6 gripper, 5 wrist roll, 4 wrist flex, 3 elbow, 2 shoulder lift, 1 shoulder pan (ID 1 last)
   Wheels: right front 10, right back 8, left front 9, left back 7
 
 While it waits for a motor: type s + Enter = skip this motor, q + Enter = stop.
@@ -38,8 +38,14 @@ PARTS = {
                                ("shoulder lift", 2), ("shoulder pan (base)", 1)]),
     "2": ("left arm", "arm", [("gripper", 6), ("wrist roll", 5), ("wrist flex", 4), ("elbow", 3),
                               ("shoulder lift", 2), ("shoulder pan (base)", 1)]),
-    "3": ("wheels", "wheels", [("right front", 10), ("right back", 8), ("left front", 9), ("left back", 7)]),
+    "3": ("right leader", "arm", [("gripper", 6), ("wrist roll", 5), ("wrist flex", 4), ("elbow", 3),
+                                  ("shoulder lift", 2), ("shoulder pan (base)", 1)]),
+    "4": ("left leader", "arm", [("gripper", 6), ("wrist roll", 5), ("wrist flex", 4), ("elbow", 3),
+                                 ("shoulder lift", 2), ("shoulder pan (base)", 1)]),
+    "5": ("wheels", "wheels", [("right front", 10), ("right back", 8), ("left front", 9), ("left back", 7)]),
 }
+ROLES = {"right arm": "right_follower", "left arm": "left_follower", "right leader": "right_leader",
+         "left leader": "left_leader", "wheels": "base"}
 
 
 def ask(q):
@@ -109,11 +115,11 @@ def main():
     signal.signal(signal.SIGHUP, _stop)                     # window closed: still put motor 1 back on ID 1
     signal.signal(signal.SIGTERM, _stop)
     print(__doc__.split("\n\n")[0].split("\n")[0])
-    print("\nWhich part?\n  1) right arm\n  2) left arm\n  3) wheels")
-    while (p := ask("Part (1/2/3): ")) not in PARTS:
+    print("\nWhich part?\n  1) right arm\n  2) left arm\n  3) right leader arm\n  4) left leader arm\n  5) wheels")
+    while (p := ask("Part (1/2/3/4/5): ")) not in PARTS:
         pass
     part, kind, order = PARTS[p]
-    dev = pick_board(part, {"right arm": "right_follower", "left arm": "left_follower", "wheels": "base"}[part])
+    dev = pick_board(part, ROLES[part])
     bus = Bus(dev, BAUD)
     ping = lambda: {i for i in SCAN if bus.ping(i) is not None}  # noqa: E731
     clean = lambda i: sum(bus.pk.read2ByteTxRx(bus.ph, i, ADDR_POS)[1] == bus.OK for _ in range(10))  # noqa: E731
