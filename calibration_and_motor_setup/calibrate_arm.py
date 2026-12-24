@@ -17,6 +17,7 @@ After a new calibration: teach the fold pose again (~/so101/arm_tuck.py --teach)
 """
 import glob
 import os
+import select
 import shutil
 import sys
 import time
@@ -25,6 +26,7 @@ if os.environ.pop("PYTHONPATH", None):              # ROS 2 paths must not leak 
     os.execv(sys.executable, [sys.executable] + sys.argv)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from calib_math import centred, follow  # noqa: E402
 from find_board import find_by_unplug, name_board, names as fb_names  # noqa: E402
 from lerobot.motors import MotorCalibration  # noqa: E402
 from lerobot.motors.feetech import OperatingMode  # noqa: E402
@@ -105,6 +107,25 @@ def save(robot, cal):
     print(f"Saved: {p}")
 
 
+def record_ends(bus, joints):
+    """Like LeRobot's record_ranges_of_motion, but each joint is followed across the 0/4095 seam (calib_math)."""
+    last = bus.sync_read("Present_Position", joints, normalize=False, num_retry=5)
+    u = {m: float(v) for m, v in last.items()}
+    lo, hi = dict(u), dict(u)
+    print("  " + "  ".join(f"{m[:13]:>13}" for m in joints))
+    while True:
+        pos = bus.sync_read("Present_Position", joints, normalize=False, num_retry=5)
+        for m in joints:
+            u[m] = follow(u[m], last[m], pos[m])
+            last[m] = pos[m]
+            lo[m], hi[m] = min(lo[m], u[m]), max(hi[m], u[m])
+        print("\r  " + "  ".join(f"{round(hi[m] - lo[m]):>13}" for m in joints), end="", flush=True)
+        if select.select([sys.stdin], [], [], 0.05)[0]:
+            sys.stdin.readline()
+            print()
+            return lo, hi
+
+
 def new_calibration(robot, bus, before):
     bus.disable_torque()
     for m in bus.motors:
@@ -116,29 +137,29 @@ def new_calibration(robot, bus, before):
     joints = [m for m in bus.motors if m != FULL_TURN]
     while True:
         print("\nStep 2: move each joint SLOWLY to both of its ends, one joint at a time (not the wrist roll).\n"
-              "        The table shows MIN and MAX growing. Press Enter when every joint has been to both ends.")
-        try:
-            mins, maxes = bus.record_ranges_of_motion(joints)
-        except ValueError as e:                     # a joint that never moved
-            print(f"\n{e}")
-            mins, maxes = None, None
-        narrow = [m for m in joints if mins is None or maxes[m] - mins[m] < NARROW]
+              "        The numbers show how far each joint has travelled. Press Enter when every joint has been\n"
+              "        to both ends. Its middle is found from the ends, so the pose in step 1 need not be exact.")
+        lo, hi = record_ends(bus, joints)
+        narrow = [m for m in joints if hi[m] - lo[m] < NARROW]
         if not narrow:
             break
         print(f"\nThese joints barely moved: {narrow}")
         a = ask("r = record the ends again, s = save anyway, q = stop and put the old calibration back: ")
-        if a == "s" and mins is not None:
+        if a == "s":
             break
         if a == "q":
             bus.write_calibration(before)
+            bus.disable_torque()
             print("Old calibration written back to the motors. Nothing saved.")
             return
-    mins[FULL_TURN], maxes[FULL_TURN] = 0, 4095
-    cal = {m: MotorCalibration(id=bus.motors[m].id, drive_mode=0, homing_offset=homing[m],
-                               range_min=mins[m], range_max=maxes[m]) for m in bus.motors}
+    cal = {}
+    for m in bus.motors:
+        h, a, b = (homing[m], 0, 4095) if m == FULL_TURN else centred(homing[m], lo[m], hi[m])
+        cal[m] = MotorCalibration(id=bus.motors[m].id, drive_mode=0, homing_offset=h, range_min=a, range_max=b)
     bus.write_calibration(cal)
-    pos = bus.sync_read("Present_Position", normalize=False)
-    bus.sync_write("Goal_Position", pos, normalize=False)    # targets = where the arm is: no jump at the next start
+    # No new motor targets here: these motors switch torque ON with a new target and moved (24 Dec 2026).
+    # Programs that switch an arm on sync the targets first (robot_server/servo_sync.py).
+    bus.disable_torque()
     save(robot, cal)
     print("\njoint          min    max  width")
     for m, c in cal.items():

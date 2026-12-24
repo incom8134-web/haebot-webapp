@@ -1,0 +1,30 @@
+"""calibration_and_motor_setup/calib_math.py: a joint's middle comes from its ends, never across the seam."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "calibration_and_motor_setup"))
+from calib_math import centred, follow  # noqa: E402
+
+
+def test_a_step_across_4095_counts_as_a_small_step():
+    assert follow(4090.0, 4090, 5) == 4101.0 and follow(10.0, 10, 4090) == -6.0 and follow(100.0, 100, 160) == 160.0
+
+
+def test_an_arc_across_the_seam_is_centred_on_2047():
+    """24 Dec 2026, left leader elbow: held far from its middle, it ran 2..4092 across the seam."""
+    h, lo, hi = centred(-138, -2179.0, 26.0)       # the 14 Dec elbow, unwrapped
+    assert abs((lo + hi) / 2 - 2047) <= 1 and hi - lo == 2205 and 0 < lo < hi < 4095
+    assert h == -138 + 972                          # moved by the arc's middle: -1076 -> 2047 (mod 4096)
+
+
+def test_an_arc_already_in_the_middle_keeps_its_zero():
+    assert centred(100, 900.0, 3194.0) == (100, 900, 3194)
+
+
+def test_the_offset_stays_in_the_motor_s_range():
+    h, lo, hi = centred(2000, 3000.0, 4500.0)       # shift +1703 -> 3703 -> wraps to -393
+    assert -2047 <= h <= 2047 and (h - 2000 - 1703) % 4096 == 0 and (lo, hi) == (1297, 2797)
+
+
+def test_a_full_turn_keeps_the_whole_circle():
+    assert centred(5, -100.0, 4100.0) == (5, 0, 4095)
