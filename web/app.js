@@ -343,6 +343,21 @@ for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) holdBtn.a
 holdBtn.addEventListener("contextmenu", (e) => e.preventDefault());
 window.addEventListener("blur", () => hold(false));
 document.addEventListener("visibilitychange", () => { if (document.hidden) hold(false); });
+// so101_nav's roam says what it does in Korean; on the English page the known lines are translated
+const ROAM_EN = [[/^시작: 자율주행을 기다리는 중$/, "starting: waiting for auto drive"], [/^끝: 자율주행이 켜져 있지 않습니다.*/, "ended: auto drive is not on"],
+  [/^끝: 지도나 로봇 위치가 안 나옵니다$/, "ended: no map or robot position"], [/^끝: 비상정지$/, "ended: E-STOP"],
+  [/^이 자리에서 ([\d.]+) m 안을 돌아다닙니다$/, "roaming within $1 m of here"], [/^끝: 갈 수 있는 빈 곳이 없습니다$/, "ended: no free place to go, even after looking around"],
+  [/^갈 곳을 찾는 중$/, "looking for a place to go"], [/^둘러보는 중 \((\d+)\/8\)$/, "looking around ($1/8)"],
+  [/^목표를 받지 않았습니다, 다시$/, "goal refused, trying again"], [/^가는 중: \((.+)\), ([\d.]+) m$/, "going to ($1), $2 m"],
+  [/^2분 동안 못 가서 다른 곳으로$/, "could not get there in 2 min, trying elsewhere"], [/^도착$/, "arrived"],
+  [/^끝: 다른 곳에서 멈췄습니다.*/, "ended: stopped elsewhere (E-STOP, gamepad B, a person drove, cancel). Press Roam again"],
+  [/^멈춰 있는 동안 목표가 끝나서 다시 찾습니다$/, "the goal ended while paused, finding a new one"], [/^못 갔습니다 \((\d)\/5\)$/, "could not get there ($1/5)"],
+  [/^끝: 5번 연달아 못 갔습니다 \(막힘\)$/, "ended: failed 5 times in a row (blocked)"], [/^끝: 꺼짐$/, "ended: switched off"], [/^꺼짐$/, "off"]];
+function roamText(s) {
+  if (LANG === "ko" || !s) return s;
+  const hit = ROAM_EN.find(([re]) => re.test(s));
+  return hit ? s.replace(hit[0], hit[1]) : s;
+}
 function showAutoBar() {
   const m = mapJob(), r = m.roam || {}, set = m.setup || {};
   const on = !!((m.drive || (m.on && m.board)) && isOperator() && mainView.dataset.view === "map");
@@ -355,7 +370,7 @@ function showAutoBar() {
   setBtn(holdBtn, t("auto.hold"));
   const need = [!set.measured && t("auto.need.meas"), !set.mask && t("auto.need.mask")].filter(Boolean);
   $("auto-text").textContent = !m.drive ? t("auto.viewmap")
-    : (need.length ? t("auto.notready", { what: need.join(", ") }) + " " : "") + (r.on ? (r.text || t("auto.roam.starting")) : t("auto.ready"));
+    : (need.length ? t("auto.notready", { what: need.join(", ") }) + " " : "") + (r.on ? (roamText(r.text) || t("auto.roam.starting")) : t("auto.ready"));
   $("auto-text").className = m.drive && need.length ? "warn" : "";
 }
 
