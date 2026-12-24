@@ -3,7 +3,8 @@
 
   ~/lerobot-venv/bin/python ~/Desktop/kiro-webapp/calibration_and_motor_setup/set_motor_ids.py
 
-It asks which part (right arm, left arm, wheels) and which board, then asks for each motor in turn:
+It asks which part (right arm, left arm, wheels), then finds its board: unplug the board's USB cable and plug it
+back in (like lerobot-find-port). Then it asks for each motor in turn:
 plug in that motor's cable, the script sees the new motor and writes its number at once.
 New motors from the factory all have ID 1. Two motors on one ID answer over each other, so only ONE new
 motor may be plugged in at a time. Motors that already have their number are kept.
@@ -25,6 +26,8 @@ if os.environ.pop("PYTHONPATH", None):              # ROS 2 paths must not leak 
     os.execv(sys.executable, [sys.executable] + sys.argv)
 sys.path.insert(0, os.path.expanduser(os.environ.get("KIRO_SO101_DIR", "~/so101")))
 from so101_servo_tester import Bus  # noqa: E402  (old servo tester in ~/so101: lerobot's ID-change order)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from find_board import find_by_unplug, name_board  # noqa: E402
 
 BAUD = 1_000_000
 ADDR_POS = 56
@@ -61,7 +64,20 @@ def names():
     return out
 
 
-def pick_board():
+def pick_board(part="", role=""):
+    """Unplug the part's board to find it (find_board.py); Ctrl+C or nothing unplugged: choose from a list."""
+    try:
+        board = find_by_unplug(part) if part else None
+    except KeyboardInterrupt:
+        print()
+        board = None
+    if board:
+        name = names().get(os.path.realpath(board))
+        if role and name and name != f"so101_{role}":
+            sys.exit(f"That board is {name}, not the {part}. Start again and unplug the {part} board.")
+        if role and not name and ask(f"This board has no name yet. Name it the {part} now? (Enter = yes, n = no) ") != "n":
+            name_board(role, board)
+        return board
     boards = [p for p in sorted(glob.glob("/dev/serial/by-id/*")) if "1a86" in p]
     if not boards:
         sys.exit("No servo board found. Check its USB cable (use a port on the Jetson if the hub fails).")
@@ -97,7 +113,7 @@ def main():
     while (p := ask("Part (1/2/3): ")) not in PARTS:
         pass
     part, kind, order = PARTS[p]
-    dev = pick_board()
+    dev = pick_board(part, {"right arm": "right_follower", "left arm": "left_follower", "wheels": "base"}[part])
     bus = Bus(dev, BAUD)
     ping = lambda: {i for i in SCAN if bus.ping(i) is not None}  # noqa: E731
     clean = lambda i: sum(bus.pk.read2ByteTxRx(bus.ph, i, ADDR_POS)[1] == bus.OK for _ in range(10))  # noqa: E731
