@@ -153,7 +153,16 @@ main { display: grid; grid-template-columns: 1fr var(--dock-w); min-height: 0; }
 .view .empty i { font-size: 24px; opacity: .6; }
 .view .tag { position: absolute; left: 10px; top: 10px; display: inline-flex; align-items: center; gap: 6px; color: #e4e4e7; font-size: 11px; font-weight: 500; padding: 3px 9px; border-radius: 6px; background: rgba(0, 0, 0, .55); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 .view .tag i { font-size: 12px; opacity: .75; }
-.view.main > .tag { left: auto; right: 10px; }
+.views { position: absolute; right: 10px; top: 10px; z-index: 2; display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: rgba(0, 0, 0, .55); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.views button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #a8a8b3; font-size: 11.5px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+.views button i { font-size: 13px; opacity: .8; }
+.views button:hover { color: #ededf0; }
+.views button.on { background: rgba(255, 255, 255, .14); color: #ededf0; }
+.views button.off { padding: 0 8px; }
+.views button.off i { opacity: 1; }
+.view.main[data-view="depth"] > .views { background: rgba(9, 9, 11, .78); }
+.views button[hidden] { display: none; }
+.views .dot { width: 6px; height: 6px; border-radius: 50%; background: #3ecf8e; }
 .pips { position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; pointer-events: none; }
 .view.pip { position: relative; flex: none; width: clamp(140px, 24cqw, 360px); aspect-ratio: 4 / 3; border-radius: var(--r-sm); pointer-events: auto;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, .12), 0 12px 32px rgba(0, 0, 0, .5); }
@@ -161,6 +170,70 @@ main { display: grid; grid-template-columns: 1fr var(--dock-w); min-height: 0; }
 .view.pip .empty i { font-size: 20px; }
 .view.pip .tag { top: 8px; left: 8px; font-size: 10.5px; padding: 2px 7px; }
 @container (max-height: 420px) { .view.pip { width: clamp(120px, 20cqw, 300px); } }
+
+/* The live map of the autonomous driving (navmap.js): it takes the main view, the camera goes small into the corner.
+   The view is black in both themes, so the colours here are the dark theme's. */
+.navmap { position: absolute; inset: 0; background: #070709; color: #ededf0; display: none; container-type: inline-size; }
+.view.main[data-view="map"] > .navmap, .view.main[data-view="depth"] > .depth { display: block; }
+.view.main:is([data-view="map"], [data-view="depth"]) > :is(.empty, .inset, .pips) { display: none; }
+.view.main:is([data-view="map"], [data-view="depth"]) > img.cam { inset: 10px auto auto 10px; width: clamp(110px, 24cqw, 240px); height: auto; aspect-ratio: 4 / 3; object-fit: cover; z-index: 2; border-radius: var(--r-sm); box-shadow: 0 0 0 1px rgba(255, 255, 255, .16); cursor: pointer; }
+.navmap canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; transition: opacity .2s; }
+.navmap canvas:active { cursor: grabbing; }
+.navmap canvas.old { opacity: .35; }
+.nm-msg { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 6px; align-items: center; justify-content: center; padding: 56px 16px 20px; text-align: center; font-size: 12.5px; color: #a8a8b3; pointer-events: none; }
+.nm-msg i { font-size: 24px; opacity: .6; }
+.nm-msg b { font-size: 14px; color: #ededf0; }
+/* The depth camera's picture, and the card that switches lidar, depth camera and map on */
+.depth { position: absolute; inset: 0; background: #070709; display: none; container-type: inline-size; }
+.depth img { position: absolute; inset: 0 0 34px; width: 100%; height: calc(100% - 34px); object-fit: contain; }
+.depth-foot { position: absolute; left: 0; right: 0; bottom: 0; min-height: 34px; padding: 6px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 12px; color: #a8a8b3; font-variant-numeric: tabular-nums; }
+.depth-foot .sw { width: clamp(70px, 24cqw, 220px); height: 8px; border-radius: 4px; background: linear-gradient(90deg, #900c00, #db3a07, #fe9b2d, #d2e935, #61fc6c, #18ddc2, #38a5fb, #4662d7, #36215f); }
+.depth-foot .warn { margin-left: auto; color: #f5a524; }
+.depth-foot .warn:empty { display: none; }
+.mapcard { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; padding: 56px 20px 20px; text-align: center; font-size: 13px; line-height: 1.5; color: #a8a8b3; background: #070709; }
+.mapcard[hidden] { display: none; }
+.autobar { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; border-radius: 10px; background: rgba(0, 0, 0, .62); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: #ededf0; font-size: 12.5px; }
+.autobar[hidden] { display: none; }
+.autobar > span { flex: 1 1 200px; min-width: 0; }
+.autobar .hold { flex: 1 1 220px; height: 56px; font-size: 15px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.autobar .hold.held { background: #3ecf8e; border-color: #3ecf8e; color: #070709; }
+.mapcard > i { font-size: 24px; opacity: .6; }
+.mapcard > b { font-size: 15px; color: #ededf0; font-variant-numeric: tabular-nums; }
+.mapcard > span { max-width: 46ch; white-space: pre-line; word-break: keep-all; overflow-wrap: anywhere; }
+.mapcard > .warn { color: #f5a524; }
+.mapcard > pre { margin: 0; max-width: 100%; max-height: 96px; overflow: auto; text-align: left; font: 11px/1.5 var(--mono); color: #a8a8b3; background: #17171b; border: 1px solid #2e2e35; border-radius: 6px; padding: 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mapcard > .btn { margin-top: 6px; }
+.nm-tools { position: absolute; right: 10px; top: 50px; display: flex; flex-direction: column; gap: 6px; }
+.nm-tools button { width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid #2e2e35; border-radius: 8px; background: rgba(19, 19, 23, .86); color: #a8a8b3; font-size: 16px; cursor: pointer; }
+.nm-tools button:hover { color: #ededf0; background: #26262c; }
+.nm-tools button[aria-pressed="true"] { color: #6b8cff; border-color: #6b8cff; }
+.nm-tools b { font-size: 12px; letter-spacing: .02em; }
+@media (pointer: coarse) { .nm-tools button { width: 42px; height: 42px; font-size: 18px; } }
+.nm-foot { position: absolute; left: 0; right: 0; bottom: 0; padding: 8px 12px 9px; font-size: 12px; color: #a8a8b3; background: rgba(7, 7, 9, .78); pointer-events: none; }
+.nm-legend { display: none; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 8px; font-size: 11.5px; }
+.nm-legend > span { display: inline-flex; align-items: center; gap: 7px; }
+.nm-legend .sw { width: 12px; height: 12px; border-radius: 3px; }
+.sw.robot { background: #6b8cff; }
+.nm-legend .sw.path { height: 4px; width: 16px; background: #6b8cff; border-radius: 2px; }
+.nm-legend .sw.now { width: 7px; height: 7px; border-radius: 50%; background: #3ecf8e; }
+.sw.keep { background: #45331a; box-shadow: inset 0 0 0 1px #6b5229; }
+.nm-legend .sw.height { width: 40px; background: linear-gradient(90deg, #73757f, #edeff7); }
+@container (min-width: 720px) { .nm-legend { display: flex; } }
+.nm-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; font-variant-numeric: tabular-nums; }
+.nm-mode { color: #ededf0; font-size: 13px; }
+.nm-mode.live { color: #3ecf8e; }
+.nm-mode.live::before { background: #3ecf8e; }
+.nm-mode.stop { color: #fff; background: var(--stop); border-radius: 5px; padding: 0 8px; }
+.nm-foot .warn { color: #f5a524; }
+.nm-goal { color: #8fa6ff; font-weight: 500; }
+.nm-goal:empty { display: none; }
+.nm-sens { margin-left: auto; }
+@media (max-width: 900px) { body:not(.bigview) .view.main:is([data-view="map"], [data-view="depth"]) > img.cam { display: none; } }   /* a phone's small view: all of it for the map */
+/* Large: the main view fills the page under the top bar (--top, app.js placeBig) */
+body.bigview { overflow: hidden; align-content: start; }
+body.bigview .stage { position: fixed; left: 0; right: 0; bottom: 0; top: var(--top, var(--bar-h)); height: auto; z-index: 5; padding: 0; }
+body.bigview .view.main { flex: 1 1 auto; height: auto; min-height: 0; border-radius: 0; }
+body.bigview .pad { display: none; }
 
 .inset { position: absolute; top: 10px; left: 10px; width: 272px; border-radius: var(--r-sm); overflow: hidden; }
 .inset .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 10px; font-size: 11px; font-weight: 600; }

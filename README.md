@@ -24,6 +24,7 @@ The Jetson on the robot runs everything and creates its own Wi-Fi network. One o
 | Run a skill (`right_arm_task2_act`) | Wired to `run_policy.sh`. Needs the `right_wrist` webcam |
 | Voice: hold-to-talk (button, V key, gamepad Y), Korean and English (follows the page language) | Wired to the old `voice_cmd`. Korean and English Vosk models installed in `~/models/vosk`; English checked on the robot 19 Nov |
 | Lidar points on the map (`/scan`, same mounting angle as the obstacle guard) | Works with the simulated room in mock mode. Lidar not plugged in yet |
+| Live 3D map (`so101_nav`: lidar and Gemini depth camera) and the depth picture in colours, in the main view. Switched on and off with a button there; it never drives by itself | Works with the virtual robot of `so101_nav` (23 Dec 2026). Not tried on the real robot yet |
 | Dashboard page `/dashboard.html`: cameras, lidar, 10 live stat tiles (speed, distance, nearest object, power W, CPU, GPU, temperature, memory, Wi-Fi, link) and 9 charts (CPU and GPU, CPU per core, temperatures, power, speed, Wi-Fi, nearest object by side, servo voltage, servo temperature) | Works. Read-only, for a big screen. Charts show only real data |
 | Health: Jetson, servo voltage / temperature / current, cameras. Shutdown / restart | Works (shutdown needs `deploy/kiro-shutdown.sudoers`) |
 | Base extras: quick-command pad, typed commands, guard distance (close / safe) | Works (commands go through the old voice node) |

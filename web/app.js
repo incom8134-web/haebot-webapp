@@ -32,6 +32,10 @@ function setBtn(el, text, icon) {
   if (i && icon) i.className = icon;
 }
 
+/* Why the live map did not start (Robot.live_map), and why the base may not start with it on */
+const MAP_NOTES = { "MAP_BASE_ON": "map.baseon", "MAP_THERE": "map.there", "MAP_NO_LIDAR": "map.nolidar", "MAP_LIDAR_BUSY": "map.lidarbusy",
+  "MAP_NOT_INSTALLED": "map.notinstalled", "MAP_ON": "map.on", "WHEELS_IN_USE": "base.inuse", "E-STOP is on.": "map.estop", "Take control first.": "map.pin",
+  "MAP_NO_WHEELS": "map.nowheels", "ROAM_NO_DRIVE": "auto.nodrive" };
 const state = { ws: null, open: false, server: null, robot: null, rtt: null, scan: null, cams: {} };
 const input = {
   keys: new Set(),
@@ -48,6 +52,9 @@ const isOperator = () => !!state.server && state.server.you.role === "operator";
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const jobs = () => (state.robot && state.robot.jobs) || {};
 const jobRunning = (name) => !!(jobs()[name] && jobs()[name].running);
+const navOn = () => !!(state.server && state.server.nav && state.server.backend === "ros");   // so101_nav (live map, autonomous driving) has the wheels
+const mapJob = () => (state.robot && state.robot.map) || {};                                   // the live map as started from this page
+const mapAlone = () => !!mapJob().on && mapJob().wheels === false;                             // it runs without wheels: sensors only
 
 // ---------------------------------------------------------------- connection
 function deviceName() {
@@ -75,7 +82,10 @@ function connect() {
     else if (m.t === "robot") { state.robot = m; renderRobot(); }
     else if (m.t === "scan") { m.at = performance.now(); state.scan = m; }
     else if (m.t === "pong") { state.rtt = performance.now() - m.ts; renderLink(); }
-    else if (m.t === "note") showNote(m.msg, !m.ok);
+    else if (m.t === "note") {
+      if (m.about === "map") { mapErr = m.ok ? "" : m.msg; showMapCard(); showAutoBar(); }   // shown where the button is
+      if (m.about !== "map" || !m.ok) showNote(m.msg, !m.ok);
+    }
   };
   ws.onclose = () => {
     state.open = false; state.server = null; state.rtt = null;
@@ -258,6 +268,122 @@ for (const n of ["pointerup", "pointercancel", "lostpointercapture"]) talk.addEv
 talk.addEventListener("contextmenu", (e) => e.preventDefault());
 
 $("base-btn").addEventListener("click", () => send({ t: "base", on: !jobRunning("base") }));   // guard distance: set in the Studio
+
+// The main view: the camera, or the depth picture or the live map (navmap.js) with the camera small in its corner
+const mainView = document.querySelector(".view.main");
+let navmap = { isBig: false, show() {}, text() {} };
+try { navmap = new NavMap($("navmap"), setBig); } catch (e) { console.error("live map", e); document.querySelector(".views").hidden = true; }   // the map is an extra
+function setView(v) {
+  mainView.dataset.view = v;
+  for (const b of document.querySelectorAll("[data-view]")) if (b !== mainView) b.classList.toggle("on", b.dataset.view === v);
+  if (v !== "map" && navmap.isBig) { navmap.isBig = false; setBig(false); }
+  navmap.show(v === "map");
+  showMapCard(); showAutoBar(); showDepth();
+  try { sessionStorage.setItem("kiro-view", v); } catch (e) { /* private window */ }   // a phone reloads the page by itself: same view again
+}
+/* Large: the view fills the page under the top bar, so E-STOP stays in reach */
+function setBig(on) {
+  document.body.classList.toggle("bigview", on);
+  if (on) window.scrollTo(0, 0);
+  placeBig();
+}
+function placeBig() {
+  const last = $("banner").hidden ? document.querySelector(".bar") : $("banner");
+  document.body.style.setProperty("--top", `${Math.round(last.getBoundingClientRect().bottom)}px`);
+}
+window.addEventListener("resize", placeBig);
+for (const b of document.querySelectorAll(".views [data-view]")) b.addEventListener("click", () => setView(b.dataset.view));
+mainView.querySelector(":scope > img.cam").addEventListener("click", () => { if (mainView.dataset.view !== "cam") setView("cam"); });
+
+/* The map and the depth picture come from the lidar, the depth camera and so101_nav. The operator switches them on and
+   off here (server: Robot.live_map); a card in the middle of the view says what is missing. */
+let mapErr = "", mapAsked = -Infinity;
+$("map-btn").addEventListener("click", () => { mapErr = ""; mapAsked = performance.now(); send({ t: "map", on: true }); showMapCard(); });
+$("map-off").addEventListener("click", () => send({ t: "map", on: false }));
+function showMapCard() {
+  const s = state.server, m = mapJob(), v = mainView.dataset.view, me = isOperator();
+  const nav = !!(s && s.nav), depth = !!(s && s.depth), asked = !m.on && performance.now() - mapAsked < 2500 && !mapErr;
+  $("map-off").hidden = !(m.on && me && v !== "cam");
+  const card = $("mapcard"), btn = $("map-btn"), [title, text, pre] = ["b", "span", "pre"].map((q) => card.querySelector(":scope > " + q));
+  card.hidden = !s || v === "cam" || (v === "depth" ? depth : nav);
+  if (card.hidden) return;
+  let head = v === "depth" ? "depth.off" : "map.off", say = m.board ? "map.off.w" : "map.off.s", warn = false, tail = "";
+  if (v === "depth" && m.on && m.usb === 0 && m.s > 3) [head, say] = ["depth.none", "depth.unplugged"];
+  else if (m.on || asked) [head, say] = v === "depth" && nav && m.s > 25 ? ["depth.none", "depth.again"] : ["map.starting", "map.starting.s"];
+  else if (nav) [head, say] = ["depth.none", "depth.unplugged"];
+  else if (mapErr) { say = MAP_NOTES[mapErr] || ""; warn = true; }
+  else if (m.fail) { say = "map.f." + (m.fail === "LIDAR" || m.fail === "NAV" ? m.fail : "ERROR"); warn = true; if (m.fail !== "LIDAR") tail = ((jobs().map || {}).tail || []).slice(-5).join("\n"); }
+  const wait = m.on || asked || nav ? "" : !me ? "map.pin" : s.estop ? "map.estop" : jobRunning("base") ? "map.baseon" : "";
+  title.textContent = t(head, { s: m.on ? m.s : 0 });
+  text.textContent = (say ? t(say) : mapErr) + (wait ? "\n" + t(wait) : "");
+  text.className = warn ? "warn" : "";
+  pre.hidden = !tail; pre.textContent = tail;
+  btn.hidden = m.on || asked || nav; btn.disabled = !!wait;
+  setBtn(btn, t(v === "depth" ? "btn.start" : "map.go"));
+  const drv = $("map-drive");
+  drv.hidden = btn.hidden || v === "depth" || !m.board; drv.disabled = !!wait;
+  setBtn(drv, t("map.drive"));
+}
+
+/* Auto drive: the map started with "drive"; "Roam" lets so101_nav pick its own goals around the obstacles, and the robot
+   moves only while "Hold to move" is held (like the gamepad's RB): 10 messages a second, none for 0.5 s = it stops. */
+$("map-drive").addEventListener("click", () => { mapErr = ""; mapAsked = performance.now(); send({ t: "map", on: true, drive: true }); showMapCard(); });
+$("roam-btn").addEventListener("click", () => send({ t: "roam", on: !(mapJob().roam || {}).on, area: 3 }));
+const holdBtn = $("hold-btn");
+let holdTimer = null;
+function hold(on) {
+  if (!!holdTimer === on) return;
+  clearInterval(holdTimer); holdTimer = null;
+  holdBtn.classList.toggle("held", on);
+  send({ t: "nav_hold", on });
+  if (on) holdTimer = setInterval(() => send({ t: "nav_hold", on: true }), 100);
+}
+holdBtn.addEventListener("pointerdown", (e) => { e.preventDefault(); if (holdBtn.disabled) return; holdBtn.setPointerCapture(e.pointerId); hold(true); });
+for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) holdBtn.addEventListener(ev, () => hold(false));
+holdBtn.addEventListener("contextmenu", (e) => e.preventDefault());
+window.addEventListener("blur", () => hold(false));
+document.addEventListener("visibilitychange", () => { if (document.hidden) hold(false); });
+function showAutoBar() {
+  const m = mapJob(), r = m.roam || {}, on = !!(m.on && m.drive && isOperator() && mainView.dataset.view === "map");
+  $("autobar").hidden = !on;
+  holdBtn.disabled = !on || !!(state.server && state.server.estop);
+  if (holdBtn.disabled) hold(false);
+  if (!on) return;
+  setBtn($("roam-btn"), t(r.on ? "auto.roam.stop" : "auto.roam"));
+  setBtn(holdBtn, t("auto.hold"));
+  $("auto-text").textContent = r.on ? (r.text || t("auto.roam.starting")) : t("auto.ready");
+}
+
+/* The depth picture (/camera/depth.mjpg), only while it is looked at and the camera sends. It always flickers a little:
+   a picture that does not change at all is a dead connection, and asked for again. */
+const depthImg = $("depthview").querySelector("img"), depthEye = document.createElement("canvas");
+let depthOn = false, depthSame = 0, depthLast = "";
+depthEye.width = 32; depthEye.height = 18;
+function showDepth(again) {
+  const want = mainView.dataset.view === "depth" && !!(state.server && state.server.depth) && !document.hidden;
+  $("depth-usb").textContent = mapJob().usb > 0 && mapJob().usb < 5000 ? t("depth.usb2") : "";
+  if (want === depthOn && !again) return;
+  depthOn = want; depthSame = 0; depthImg.hidden = !want;
+  if (want) depthImg.src = `/camera/depth.mjpg?t=${Date.now()}`; else depthImg.removeAttribute("src");
+}
+depthImg.addEventListener("error", () => { depthOn = false; depthImg.hidden = true; });     // the next state message asks again
+document.addEventListener("visibilitychange", () => showDepth());
+setInterval(() => {
+  if (!depthOn || !depthImg.naturalWidth) return;
+  const g = depthEye.getContext("2d", { willReadFrequently: true });
+  g.drawImage(depthImg, 0, 0, 32, 18);
+  const now = g.getImageData(0, 0, 32, 18).data.join();
+  depthSame = now === depthLast ? depthSame + 1 : 0; depthLast = now;
+  if (depthSame >= 3) showDepth(true);
+}, 2000);
+
+try {
+  let v = location.hash.slice(1);                                   // a link straight to a view: #map, #depth
+  if (v === "map") navmap.isBig = true;
+  if (!["map", "depth"].includes(v)) try { v = sessionStorage.getItem("kiro-view"); } catch (e) { /* private window */ }
+  setView(["map", "depth"].includes(v) ? v : "cam");
+  if (navmap.isBig) setBig(true);
+} catch (e) { console.error("view", e); }                           // whatever goes wrong here, the page must still connect
 $("guard-sw").addEventListener("change", () => send({ t: "guard", on: $("guard-sw").checked }));   // the server's obstacle stop
 // Speech language: the operator's choice (remembered in this browser), not the page language
 let voiceLang = (() => { try { return localStorage.getItem("kiro-voice-lang"); } catch (e) { return null; } })() || (LANG === "en" ? "en" : "ko");
@@ -436,8 +562,8 @@ holdButton($("reboot"), () => send({ t: "system", action: "reboot" }));
 
 function showNote(text, isError) {
   if (!text) return;
-  const known = { "LEFT_BLOCKED": "arm.leftblocked", "TWO_ARM": "fm.noplay.both", "LEFT_ARM": "fm.noplay.left", "NO_FIT": "fm.noplay.other",
-    "LIDAR_MISSING": "base.nolidar", "NO_MIC": "voice.nomic" };
+  const known = { ...MAP_NOTES, "LEFT_BLOCKED": "arm.leftblocked", "TWO_ARM": "fm.noplay.both", "LEFT_ARM": "fm.noplay.left", "NO_FIT": "fm.noplay.other",
+    "LIDAR_MISSING": "base.nolidar", "WHEELS_IN_USE": "base.inuse", "NO_MIC": "voice.nomic" };
   const n = $("note");
   n.textContent = known[text] ? t(known[text]) : text;
   n.className = "note" + (isError ? " err" : "");
@@ -518,6 +644,7 @@ function render() {
 
   const hint = !me ? t("hint.viewer") : stopped ? t("hint.estop") : s.need_neutral ? t("hint.neutral")
     : held ? held
+    : navOn() ? (s.odom && !mapAlone() ? "" : t("st.nowheels"))
     : !jobRunning("base") && s.backend === "ros" ? t("hint.nobase")
     : state.robot && state.robot.wheels === "off" ? t("st.nowheels") : "";
   $("hint").textContent = hint;
@@ -532,6 +659,16 @@ function render() {
   $("ver").textContent = s ? `HAEBOT Robot v${s.version} · ${s.clients} device${s.clients === 1 ? "" : "s"}` : "";
   drawMap();
   renderRobot();
+  showNav(s);
+}
+
+/* The live map: is so101_nav on, is E-STOP on */
+function showNav(s) {
+  showMapCard(); showAutoBar(); showDepth();
+  document.querySelector(".views .dot").hidden = !(s && s.nav);
+  navmap.estop = !!s && s.estop;
+  navmap.text();
+  if (navmap.isBig) placeBig();
 }
 
 /* Stop meter: each stop with its test item and pass limit (robot_server/stopmeter.py), newest first. */
@@ -587,6 +724,7 @@ function renderRobot() {
   if (!br0.hidden) br0.textContent = rates.odom_age != null && rates.odom_age > 1 ? t("base.noodom", { s: Math.round(rates.odom_age) })
     : t("base.rates", { odom: Math.round(rates.odom_hz), scan: Math.round(rates.scan_hz) });
   $("base-st").className = "st" + (baseOn && r.wheels === "ok" ? " live" : "");
+  if (navOn() && !baseOn) { $("base-st").textContent = mapAlone() ? "" : t(mapJob().on ? "base.map" : "base.nav"); be.hidden = true; }   // the live map, or a run from a terminal
 
   // Arms: right and left, each with teleop and the three poses
   const b = (r.health && r.health.boards) || {};
@@ -675,7 +813,7 @@ function renderRobot() {
     b.disabled = !me;
   }
   $("mic-level").hidden = !mic.on;
-  $("voice-nobase").hidden = !(vOn && !jobRunning("base") && state.server && state.server.backend === "ros");
+  $("voice-nobase").hidden = !(vOn && !jobRunning("base") && !navOn() && state.server && state.server.backend === "ros");
   const insecure = voiceMic === "device" && !window.isSecureContext;
   $("voice-https").hidden = !insecure;
   $("voice-https-go").href = `https://${location.hostname}:8443${location.pathname}#voice`;
@@ -797,7 +935,7 @@ function renderCams() {
     const key = view.dataset.cam;
     const c = cams.find((x) => x.key === key);
     const img = view.querySelector(":scope > img.cam"), empty = view.querySelector(":scope > .empty"), msg = view.querySelector(":scope > .empty .msg");
-    const why = !c ? t("cam.notconfigured") : !c.present ? t("cam.notconnected") : c.paused_by ? t("cam.inuse") : "";
+    const why = !c ? t("cam.notconfigured") : !c.present ? t("cam.notconnected") : c.paused_by ? t(key === "top" && mapJob().on ? "cam.indepth" : "cam.inuse") : "";
     if (why) {
       if (state.cams[key]) { img.removeAttribute("src"); state.cams[key] = false; }
       img.hidden = true; empty.hidden = false; msg.textContent = why;
@@ -823,7 +961,7 @@ function renderCams() {
       img.src = `/camera/${encodeURIComponent(key)}.mjpg?t=${Date.now()}`;
     }
     img.hidden = false; empty.hidden = true;
-    const tag = view.querySelector(":scope > .tag .tagtext");
+    const tag = view.querySelector(":scope > .tag .tagtext, :scope > .views .tagtext");
     if (tag) { tag.textContent = t("cam." + key); tag.title = c.auto ? `${t("cam.auto")} ${c.auto}` : ""; }
   }
 }

@@ -108,7 +108,7 @@ function toast(text, isError) {
   toastTimer = setTimeout(() => { n.hidden = true; }, 5000);
 }
 const CODES = { CHECKS_FAILED: "rec.n.checks", TOO_SOON: "rec.n.soon", NOT_NOW: "rec.n.notnow", STOPPING: "rec.n.stopping",
-  FORCE_SENT: "rec.n.force", RUNNING: "rec.n.running", NO_DATASET: "rec.n.nods", LEFT_BLOCKED: "arm.leftblocked",
+  FORCE_SENT: "rec.n.force", RUNNING: "rec.n.running", NO_DATASET: "rec.n.nods", LEFT_BLOCKED: "arm.leftblocked", WHEELS_IN_USE: "base.inuse",
   NOT_FOUND: "fm.e.notfound", IN_USE: "fm.e.inuse", VERIFYING: "rec.n.verifying", COLAB_BUSY: "col.e.COLAB_BUSY", COLAB_ADDR: "col.e.COLAB_ADDR",
   COLAB_NORUN: "col.e.COLAB_NORUN", COLAB_MIDWAY: "col.e.COLAB_MIDWAY" };
 /* "Repair top camera": the server answers with the code (and after a colon its technical detail) as the note's text */
