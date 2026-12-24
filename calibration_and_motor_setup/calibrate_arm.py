@@ -2,6 +2,8 @@
 """Arm calibration from a terminal (20 Dec 2026), with LeRobot 0.6.1's own functions.
 
   ~/lerobot-venv/bin/python ~/Desktop/kiro-webapp/calibration_and_motor_setup/calibrate_arm.py
+  ~/lerobot-venv/bin/python ~/Desktop/kiro-webapp/calibration_and_motor_setup/calibrate_arm.py right_arm new
+      (no menu: right_arm, left_arm, right_leader or left_leader; "new" = new calibration by hand)
 
 It asks which part (right arm, left arm, right leader, left leader), then finds its board: unplug that board's
 USB cable and plug it back in (like lerobot-find-port), and a board without a name gets the part's name.
@@ -112,14 +114,19 @@ def record_ends(bus, joints):
     last = bus.sync_read("Present_Position", joints, normalize=False, num_retry=5)
     u = {m: float(v) for m, v in last.items()}
     lo, hi = dict(u), dict(u)
-    print("  " + "  ".join(f"{m[:13]:>13}" for m in joints))
+    short = {"shoulder_pan": "base", "shoulder_lift": "shoulder", "elbow_flex": "elbow", "wrist_flex": "wrist",
+             "gripper": "gripper"}
+    shown = None
     while True:
         pos = bus.sync_read("Present_Position", joints, normalize=False, num_retry=5)
         for m in joints:
             u[m] = follow(u[m], last[m], pos[m])
             last[m] = pos[m]
             lo[m], hi[m] = min(lo[m], u[m]), max(hi[m], u[m])
-        print("\r  " + "  ".join(f"{round(hi[m] - lo[m]):>13}" for m in joints), end="", flush=True)
+        line = "  ".join(f"{short.get(m, m)} {round((hi[m] - lo[m]) * 360 / 4096):>3}deg" for m in joints)
+        if line != shown:                           # one short line, rewritten in place
+            print("\r  travelled: " + line + "   ", end="", flush=True)
+            shown = line
         if select.select([sys.stdin], [], [], 0.05)[0]:
             sys.stdin.readline()
             print()
@@ -172,9 +179,13 @@ def new_calibration(robot, bus, before):
 
 def main():
     print(__doc__.split("\n")[0])
-    print("\nWhich part?\n  1) right arm\n  2) left arm\n  3) right leader arm\n  4) left leader arm")
-    while (a := ask("Part (1/2/3/4): ")) not in PARTS:
-        pass
+    # calibrate_arm.py right_arm|left_arm|right_leader|left_leader [new]: no menu (24 Dec 2026)
+    by_name = {v[1].replace(" leader", "_leader").replace(" arm", "_arm").replace(" ", "_"): k for k, v in PARTS.items()}
+    a = by_name.get(sys.argv[1]) if len(sys.argv) > 1 else None
+    if a is None:
+        print("\nWhich part?\n  1) right arm\n  2) left arm\n  3) right leader arm\n  4) left leader arm")
+        while (a := ask("Part (1/2/3/4): ")) not in PARTS:
+            pass
     role, part = PARTS[a]
     port = pick_port(role, part)
     if role.endswith("_leader"):
@@ -193,7 +204,7 @@ def main():
               f"  File: {robot.calibration_fpath}")
         print("\nWhat now?\n  1) check only (done above)\n  2) copy the motors' calibration into the file\n"
               "  3) new calibration by hand")
-        c = ask("Choice (1/2/3): ")
+        c = "3" if sys.argv[2:3] == ["new"] else ask("Choice (1/2/3): ")
         if c == "2":
             if not calibrated(before) and ask("The motors are NOT calibrated. Copy anyway? (y/N) ") != "y":
                 return 0
