@@ -669,6 +669,25 @@ def test_a_broken_leader_calibration_is_refused():
     assert leader_cal_problems(wrist) == ["wrist_flex"]
 
 
+def test_teleop_and_hub_recording_sync_the_arm_targets_first():
+    """25 Dec 2026: the old test hub started Teleop / recording without servo_sync; after a recalibration an
+    arm would swing to its old target. Only the follower ports are synced; a motor that does not answer stops it."""
+    from robot_server import lerobot_patch
+    two = ["--robot.type=bi_so_follower", "--robot.left_arm_config.port=/dev/so101_left_follower",
+           "--robot.right_arm_config.port=/dev/so101_right_follower", "--teleop.left_arm_config.port=/dev/so101_left_leader"]
+    assert lerobot_patch.follower_ports(two) == ["/dev/so101_left_follower", "/dev/so101_right_follower"]
+    synced = []
+    lerobot_patch.sync_targets(["--robot.port=/dev/so101_right_follower", "--teleop.port=/dev/so101_right_leader"],
+                               sync=lambda ports: synced.append(ports) or 0)
+    assert synced == [["/dev/so101_right_follower"]]
+    lerobot_patch.sync_targets(["--teleop.port=/dev/so101_right_leader"], sync=lambda ports: synced.append(ports) or 0)
+    assert len(synced) == 1                                             # no follower: nothing to sync
+    with pytest.raises(SystemExit, match="did not answer"):
+        lerobot_patch.sync_targets(two, sync=lambda ports: 2)
+    with pytest.raises(SystemExit, match="could not open"):
+        lerobot_patch.sync_targets(two, sync=lambda ports: (_ for _ in ()).throw(OSError("could not open port")))
+
+
 def test_teleop_refuses_an_arm_whose_calibration_cannot_be_right():
     """25 Dec 2026: three wrists calibrated across the whole circle; Teleop must stop before the port opens."""
     import types

@@ -41,6 +41,39 @@ def load_tune(path: Path = TUNE) -> dict:
         return {}
 
 
+FOLLOWER_PORTS = ("robot.port", "robot.left_arm_config.port", "robot.right_arm_config.port")
+
+
+def follower_ports(args: list) -> list[str]:
+    """The follower arm ports of a lerobot-teleoperate / lerobot-record command line (one arm or two)."""
+    kv = dict(a[2:].split("=", 1) for a in args if a.startswith("--") and "=" in a)
+    return [kv[k] for k in FOLLOWER_PORTS if kv.get(k)]
+
+
+def sync_targets(args: list, sync=None) -> None:
+    """Every follower motor's target = where it is now, before LeRobot switches the arms on (servo_sync.py).
+    LeRobot switches torque on with the target the motor still holds; after a recalibration (25 Dec 2026, all
+    four parts) or a power cut that target points elsewhere and the arm swings there until the first leader
+    pose arrives. The web server does this before its own Teleop; the old test hub did not. Stops the program
+    when a motor does not answer."""
+    ports = follower_ports(args)
+    if not ports:
+        return
+    if sync is None:
+        try:
+            from robot_server.servo_sync import main as sync
+        except ImportError:
+            from servo_sync import main as sync
+    try:
+        failed = sync(ports) != 0
+    except Exception as e:  # noqa: BLE001 - a port that cannot be opened (unplugged board)
+        failed = f" ({e})"
+    if failed:
+        raise SystemExit("Arm motor targets could not be set to where the motors are (a motor did not answer"
+                         f"{failed if isinstance(failed, str) else ''}). Nothing was switched on. Check the arm's "
+                         "power and cables, then start again.")
+
+
 def refuse_broken_calibration(classes: tuple | None = None) -> None:
     """An arm or leader whose calibration file cannot be right (leadermath.cal_problems) stops the program in
     connect(), before its port is opened, so nothing moves. 25 Dec 2026: lerobot-calibrate gave three wrists the
