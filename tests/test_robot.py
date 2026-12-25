@@ -688,6 +688,61 @@ def test_teleop_and_hub_recording_sync_the_arm_targets_first():
         lerobot_patch.sync_targets(two, sync=lambda ports: (_ for _ in ()).throw(OSError("could not open port")))
 
 
+def test_a_single_lost_motor_reply_is_tried_again():
+    """25 Dec 2026: one lost reply to 'Lock' on motor 5 stopped the hub's recording; LeRobot tried it only once."""
+    from robot_server import lerobot_patch
+
+    class Bus:
+        def __init__(self, lost):
+            self.lost, self.tries = lost, 0
+
+        def _io(self, num_retry=0):
+            for _ in range(1 + num_retry):
+                self.tries += 1
+                if self.tries > self.lost:
+                    return "ok"
+            raise ConnectionError("There is no status packet!")
+
+        def _read(self, address, length, motor_id, *, num_retry=0, raise_on_error=True, err_msg=""):
+            return self._io(num_retry)
+
+        def _write(self, addr, length, motor_id, value, *, num_retry=0, raise_on_error=True, err_msg=""):
+            return self._io(num_retry)
+
+    lerobot_patch.retry_single(Bus)
+    assert Bus(lost=2)._write(55, 1, 5, 1, num_retry=0) == "ok"               # 'Lock' on motor 5: third try answers
+    assert Bus(lost=1)._read(56, 2, 5) == "ok"
+    with pytest.raises(ConnectionError):
+        Bus(lost=3)._write(55, 1, 5, 1)                                     # a motor that is really gone still stops it
+    lerobot_patch.retry_single(Bus)                                          # applied once only
+    b = Bus(lost=3)
+    with pytest.raises(ConnectionError):
+        b._read(56, 2, 5)
+    assert b.tries == 3
+
+
+def test_the_server_keeps_off_the_boards_of_programs_it_did_not_start(tmp_path):
+    """25 Dec 2026: the board check read the leaders while the old test hub recorded. The server's own jobs
+    (its children and grandchildren) are not 'outside'; a hub program is, whatever starts it."""
+    from robot_server.servo_probe import outside_programs
+
+    def proc(pid, ppid, *cmd):
+        d = tmp_path / str(pid)
+        d.mkdir()
+        (d / "stat").write_text(f"{pid} (python (x)) S {ppid} 1 1 0")
+        (d / "cmdline").write_bytes(b"\0".join(c.encode() for c in cmd) + b"\0")
+
+    proc(1, 0, "/sbin/init")
+    proc(100, 1, "/home/x/.venv/bin/python", "-m", "robot_server")                       # the server
+    proc(200, 100, "/home/x/lerobot-venv/bin/python", "/k/robot_server/teleop_runner.py", "--robot.id=right_follower")
+    proc(300, 1, "/home/x/lerobot-venv/bin/python", "so101_test_hub.py")                  # the hub itself
+    proc(310, 300, "/home/x/lerobot-venv/bin/python", "/k/robot_server/lerobot_record_runner.py", "--robot.type=bi")
+    proc(400, 1, "bash", "-c", "/home/x/lerobot-venv/bin/lerobot-calibrate --robot.id=left_follower")
+    proc(410, 400, "/home/x/lerobot-venv/bin/python", "/home/x/lerobot-venv/bin/lerobot-calibrate", "--robot.id=x")
+    assert outside_programs(100, str(tmp_path)) == ["lerobot-calibrate", "lerobot_record_runner.py"]
+    assert outside_programs(300, str(tmp_path)) == ["lerobot-calibrate", "teleop_runner.py"]
+
+
 def test_teleop_refuses_an_arm_whose_calibration_cannot_be_right():
     """25 Dec 2026: three wrists calibrated across the whole circle; Teleop must stop before the port opens."""
     import types
