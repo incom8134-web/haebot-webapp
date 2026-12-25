@@ -1046,3 +1046,19 @@ def test_an_arm_start_retries_after_its_hung_board_was_restarted(cfg, monkeypatc
     finally:
         r.mock = True
         r.close()
+
+
+def test_board_check_names_the_usb_port_and_lists_boards_without_a_name(tmp_path):
+    """25 Dec 2026: the dashboard's system check shows where each board is plugged in and which servo boards
+    have no name yet (the robot cannot use them). An unnamed board is only listed, never opened."""
+    from robot_server.servo_probe import port_from_sys, unnamed_boards
+    assert port_from_sys("/sys/devices/platform/bus@0/3610000.usb/usb1/1-2/1-2.2/1-2.2.3/1-2.2.3:1.0") == "2.2.3"
+    assert port_from_sys("/sys/devices/platform/bus@0/3610000.usb/usb1/1-2/1-2.4/1-2.4:1.0") == "2.4"
+    assert port_from_sys("") == ""
+    a, b = tmp_path / "fake_board_a", tmp_path / "fake_board_b"     # no such tty: no real USB port is read
+    a.write_text("")
+    b.write_text("")
+    name = tmp_path / "so101_left_leader"
+    name.symlink_to(a)
+    assert unnamed_boards([str(a), str(b)], [str(name)]) == [{"usb": ""}]       # only b has no name
+    assert unnamed_boards([str(a)], [str(name)]) == []

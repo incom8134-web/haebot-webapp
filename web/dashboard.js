@@ -423,13 +423,14 @@ function renderCams() {
 const ARM_MIN_V = 4.5, WHEEL_MIN_V = 11.0, HOT_C = 55;
 
 function boardCheck(b, kind) {   // kind: "arm", "wheels" or "leader"
-  const power = kind === "wheels" ? "chk.fix.12v" : "chk.fix.5v";
+  const power = kind === "wheels" ? "chk.fix.12v" : "chk.fix.power";
   if (!b || b.state === "missing") return kind === "leader" ? ["off", t("chk.off"), t("chk.lead.opt")] : ["warn", t("chk.off"), t("chk.fix.usb")];
-  if (b.state === "busy") return ["ok", t("chk.inuse"), ""];
-  if (b.state === "silent") return ["warn", t("chk.silent"), t(power)];
-  if (b.state !== "ok") return ["warn", t("chk.noanswer"), t("chk.fix.usb")];
-  const d = t("chk.motors", { n: b.n, of: b.of, v: b.vmin ?? "-", c: b.tmax ?? "-" });
-  if (b.n < b.of) return ["warn", d, t("chk.fix.motors", { n: b.n, of: b.of })];
+  const at = b.usb ? ` · ${t("chk.usb", { p: b.usb })}` : "";   // where it is plugged in, as on the Robot setup page
+  if (b.state === "busy") return ["ok", t("chk.inuse") + at, ""];
+  if (b.state === "silent") return ["warn", t("chk.silent") + at, t(power)];
+  if (b.state !== "ok") return ["warn", t("chk.noanswer") + at, t("chk.fix.usb")];
+  const d = t("chk.motors", { n: b.n, of: b.of, v: b.vmin ?? "-", c: b.tmax ?? "-" }) + at;
+  if (b.n < b.of) return ["warn", d, b.missing && b.missing.length ? t("chk.fix.ids", { ids: b.missing.join(", ") }) : t("chk.fix.motors", { n: b.n, of: b.of })];
   if (b.vmin != null && b.vmin < (kind === "wheels" ? WHEEL_MIN_V : ARM_MIN_V)) return ["warn", d, t(power)];
   if (b.alarm) return ["warn", d, t("chk.fix.alarm")];
   if (b.tmax != null && b.tmax >= HOT_C) return ["warn", d, t("chk.fix.hot")];
@@ -488,6 +489,7 @@ function renderCheck() {
       [t("chk.larm"), r.left_arm_ok || left[0] !== "ok" ? left : ["warn", left[1], t("chk.fix.leftlock")]],
       [t("chk.rlead"), boardCheck(B.right_leader, "leader")],
       [t("chk.llead"), boardCheck(B.left_leader, "leader")],
+      ...(B._unnamed || []).map((u) => [t("chk.unnamed"), ["warn", u.usb ? t("chk.usb", { p: u.usb }) : "-", t("chk.fix.unnamed")]]),
       [t("cam.top"), camCheck(r, "top")],
       [t("cam.right_wrist"), camCheck(r, "right_wrist")],
       [t("cam.left_wrist"), camCheck(r, "left_wrist")],
