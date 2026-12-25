@@ -8,6 +8,9 @@ apply(args) also maps each leader's reading onto the arm it drives with that arm
 the same as copy mode (14 Dec 2026: the grey arm's wrist counts the other way round). The arm then gets its own
 numbers, so datasets, playback and the fold / wave poses stay in the arm's own numbers.
 
+apply(args) also refuses an arm or leader whose calibration cannot be right, before its port is opened
+(refuse_broken_calibration).
+
 Used by teleop_runner.py and record_runner.py, inside LeRobot's own Python."""
 from __future__ import annotations
 
@@ -15,9 +18,9 @@ import json
 from pathlib import Path
 
 try:
-    from robot_server.leadermath import follow_joint, leader_follows, load_offsets
+    from robot_server.leadermath import JOINTS, cal_problems, follow_joint, leader_follows, load_offsets
 except ImportError:  # started as a script inside LeRobot's Python: this folder is on sys.path
-    from leadermath import follow_joint, leader_follows, load_offsets
+    from leadermath import JOINTS, cal_problems, follow_joint, leader_follows, load_offsets
 
 
 TUNE = Path("~/.config/kiro-webapp/leader_tune.json").expanduser()
@@ -38,10 +41,39 @@ def load_tune(path: Path = TUNE) -> dict:
         return {}
 
 
+def refuse_broken_calibration(classes: tuple | None = None) -> None:
+    """An arm or leader whose calibration file cannot be right (leadermath.cal_problems) stops the program in
+    connect(), before its port is opened, so nothing moves. 25 Dec 2026: lerobot-calibrate gave three wrists the
+    whole 0..4095 circle and Teleop started the arms at wrong angles."""
+    if classes is None:
+        try:
+            from lerobot.robots.so_follower.so_follower import SOFollower
+            from lerobot.teleoperators.so_leader.so_leader import SOLeader
+        except ImportError:  # another LeRobot build: run as before
+            return
+        classes = (SOFollower, SOLeader)
+    for cls in classes:
+        if getattr(cls, "_kiro_cal_check", False):
+            continue
+
+        def connect(self, *a, _orig=cls.connect, **kw):
+            cal = {m: {"range_min": c.range_min, "range_max": c.range_max} for m, c in (self.calibration or {}).items()}
+            bad = cal_problems(cal) if set(JOINTS) <= cal.keys() else []
+            if bad:
+                raise SystemExit(f"{self.id}: calibration cannot be right ({', '.join(bad)}: range of a few steps or "
+                                 f"the whole circle) in {self.calibration_fpath}. Nothing moved. Calibrate it again: "
+                                 "~/Desktop/kiro-webapp/calibration_and_motor_setup/calibrate_arm.py")
+            return _orig(self, *a, **kw)
+
+        cls.connect = connect
+        cls._kiro_cal_check = True
+
+
 def apply(args: list | None = None) -> None:
     """args: the lerobot-teleoperate / lerobot-record command line (which leader drives which arm)."""
     from lerobot.motors.motors_bus import MotorNormMode, SerialMotorsBus
 
+    refuse_broken_calibration()
     tune = load_tune()
     offsets = load_offsets()
     follow = {port: offsets[arm] for port, arm in leader_follows(args or []).items() if offsets.get(arm)}

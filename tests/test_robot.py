@@ -665,6 +665,34 @@ def test_a_broken_leader_calibration_is_refused():
     assert leader_cal_problems(good) == []
     bad = {**good, "gripper": {"range_min": 2045, "range_max": 2051}, "elbow_flex": {"range_min": 0, "range_max": 4095}}
     assert leader_cal_problems(bad) == ["elbow_flex", "gripper"]
+    wrist = {**good, "wrist_flex": {"range_min": 0, "range_max": 4094}}   # 25 Dec 2026, lerobot-calibrate
+    assert leader_cal_problems(wrist) == ["wrist_flex"]
+
+
+def test_teleop_refuses_an_arm_whose_calibration_cannot_be_right():
+    """25 Dec 2026: three wrists calibrated across the whole circle; Teleop must stop before the port opens."""
+    import types
+    from robot_server import lerobot_patch
+    from robot_server.robot import JOINTS
+
+    class Arm:
+        opened = 0
+
+        def __init__(self, wrist):
+            self.id, self.calibration_fpath = "right_follower", "right_follower.json"
+            self.calibration = {j: types.SimpleNamespace(range_min=800, range_max=3200) for j in JOINTS}
+            self.calibration["wrist_roll"] = types.SimpleNamespace(range_min=0, range_max=4095)
+            self.calibration["wrist_flex"] = types.SimpleNamespace(range_min=wrist[0], range_max=wrist[1])
+
+        def connect(self, calibrate=True):
+            Arm.opened += 1
+
+    lerobot_patch.refuse_broken_calibration((Arm,))
+    Arm((900, 2900)).connect()
+    assert Arm.opened == 1
+    with pytest.raises(SystemExit, match="wrist_flex"):
+        Arm((0, 4094)).connect()
+    assert Arm.opened == 1                                              # the port was never opened
 
 
 def test_one_leader_moves_both_arms_only_when_the_left_arm_is_allowed(cfg):

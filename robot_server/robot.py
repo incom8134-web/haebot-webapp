@@ -39,6 +39,7 @@ from .camera import Camera, find_cameras, repair_top
 from .config import Config
 from . import board_fix
 from .leadermath import JOINTS, apply_offsets, leader_to_target, load_offsets, pick_leader
+from .leadermath import cal_problems as leader_cal_problems
 from .jobs import Jobs, JobSpec
 from .lidar_setup import LidarSetup, Result, bin_start, env_get, env_update, mask_str, parse_mask
 from .navmap import launcher_runs
@@ -184,18 +185,6 @@ def end_reason(info: dict, lines: list[str]) -> str | None:
     if code < 0:
         return "KILLED"
     return "ERROR" if code > 0 else None
-
-
-def leader_cal_problems(cal: dict) -> list[str]:
-    """Joints of a leader calibration that cannot be right: a range of a few steps (the joint was not moved
-    while calibrating; 24 Nov 2026: the left leader's gripper had 6 steps and snapped open), or a shoulder /
-    elbow range across the whole 0..4095 circle (it crossed the sensor's wrap-around point)."""
-    bad = []
-    for j in JOINTS:
-        lo, hi = cal[j]["range_min"], cal[j]["range_max"]
-        if hi - lo < 300 or (j in ("shoulder_lift", "elbow_flex") and hi - lo > 4000):
-            bad.append(j)
-    return bad
 
 
 def _sides(side: str) -> list[str]:
