@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "calibration_and_motor_setup"))
-from calib_math import centred, follow, odd_reading, wrong_travel  # noqa: E402
+from calib_math import cannot_save, centred, follow, odd_reading, wrong_travel  # noqa: E402
 
 
 def test_a_step_across_4095_counts_as_a_small_step():
@@ -40,6 +40,13 @@ def test_a_joint_not_moved_to_both_ends_is_found():
     lo["elbow_flex"], hi["elbow_flex"] = 1210.0, 2884.0                  # the left leader's elbow: 147 deg
     lo["shoulder_lift"], hi["shoulder_lift"] = -1000.0, 3100.0           # and its shoulder: a whole circle
     assert wrong_travel(lo, hi) == {"elbow_flex": 147, "shoulder_lift": 360}
+
+
+def test_a_joint_that_did_not_move_cannot_be_saved_anyway():
+    """25 Dec 2026: a left leader file was saved with every joint 0 degrees; Teleop refuses such a file."""
+    assert cannot_save({"shoulder_pan": 0, "gripper": 2, "elbow_flex": 147, "shoulder_lift": 360}) == \
+        ["shoulder_pan", "gripper", "shoulder_lift"]
+    assert cannot_save({"shoulder_pan": 152}) == []                      # short, but may really end there
 
 
 def test_one_wrong_reading_is_skipped_but_a_real_fast_move_counts():

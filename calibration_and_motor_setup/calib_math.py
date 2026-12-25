@@ -49,6 +49,12 @@ def centred(homing: int, lo: float, hi: float) -> tuple[int, int, int]:
 USUAL_DEG = {"shoulder_pan": 240, "shoulder_lift": 215, "elbow_flex": 195, "wrist_flex": 175, "gripper": 110}
 
 
+def cannot_save(wrong: dict) -> list:
+    """Joints of wrong_travel() that Teleop would refuse (robot_server/leadermath.cal_problems: under 300 steps
+    or over 4000), so "save anyway" is not offered. 25 Dec 2026: a left leader file was saved with 0 degrees."""
+    return [j for j, deg in wrong.items() if not 300 <= deg * STEPS / 360 <= 4000]
+
+
 def wrong_travel(lo: dict, hi: dict, part: float = 0.8) -> dict:
     """{joint: degrees travelled} for the joints that travelled less than 4/5 of the usual (not moved to both
     ends) or the whole circle (a wrong reading; no joint but the wrist roll turns that far). 25 Dec 2026: the
