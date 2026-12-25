@@ -44,6 +44,41 @@ def users(dev):
     return sorted(set(out))
 
 
+# Programs that use the arm boards (and, the recorders and skill runs, the cameras): LeRobot's own commands and our
+# runners. The old test hub (~/so101) starts them by itself; the server must keep off the boards while they run.
+ARM_PROGRAMS = ("lerobot-record", "lerobot-teleoperate", "lerobot-calibrate", "lerobot-rollout", "lerobot_record_runner.py",
+                "teleop_runner.py", "record_runner.py", "calibrate_arm.py", "set_motor_ids.py", "arm_tuck.py", "twin_bridge.py")
+CAMERA_PROGRAMS = ("lerobot-record", "lerobot_record_runner.py", "lerobot-rollout")
+
+
+def outside_programs(server_pid: int, proc: str = "/proc") -> list[str]:
+    """Names of the arm programs running now that the server did not start (not its child or grandchild):
+    the old test hub's recording, Teleop and calibration. 25 Dec 2026: the server read the leader boards and
+    showed the cameras while the hub recorded, and the recording failed ("multiple access on port")."""
+    parent, found = {}, {}
+    for d in glob.glob(f"{proc}/[0-9]*"):
+        try:
+            pid = int(d.rsplit("/", 1)[1])
+            with open(f"{d}/stat") as f:
+                parent[pid] = int(f.read().rsplit(")", 1)[1].split()[1])
+            with open(f"{d}/cmdline", "rb") as f:
+                args = [os.path.basename(a) for a in f.read().decode(errors="replace").split("\0") if a]
+        except (OSError, ValueError, IndexError):
+            continue
+        name = next((a for a in args[:2] if a in ARM_PROGRAMS), None)
+        if name:
+            found[pid] = name
+    out = []
+    for pid, name in found.items():
+        p, seen = pid, set()
+        while p in parent and p not in seen and p != server_pid:
+            seen.add(p)
+            p = parent[p]
+        if p != server_pid:
+            out.append(name)
+    return sorted(set(out))
+
+
 def comm(pid):
     try:
         return open(f"/proc/{pid}/comm").read().strip()

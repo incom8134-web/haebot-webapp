@@ -3,6 +3,7 @@ import dataclasses
 import json
 import re
 import sys
+import threading
 import time
 
 import pytest
@@ -177,6 +178,38 @@ def test_wave_starts_and_ends_at_the_start_pose_and_stays_small():
         assert 0.0 <= g["gripper"] <= 100.0
         assert (g["shoulder_lift"], g["elbow_flex"], g["wrist_roll"]) == (-40.0, 60.0, 0.0)   # only three joints move
     assert max(abs(a["wrist_flex"] - b["wrist_flex"]) for a, b in zip(steps, steps[1:])) < 5.0   # no jumps at 30 Hz
+
+
+def test_while_a_hub_program_runs_the_probe_skips_the_arm_boards(cfg, monkeypatch):
+    """25 Dec 2026: the board check read the leaders while the old test hub recorded. The arm boards are skipped
+    and shown as used by that program; the wheel board and the boards without a name are listed as before."""
+    import json as js
+    import types
+    import robot_server.robot as rr
+    r = Robot(cfg, MockBase())
+    try:
+        r._stop.set()        # no health thread in the background: it would probe on, also into the next test
+        for t in threading.enumerate():
+            if t.name == "health":
+                t.join(timeout=5)
+        r.mock, r.outside = False, ["lerobot_record_runner.py"]
+        seen = []
+
+        def probe(cmd, **kw):
+            seen.append(cmd[cmd.index("--skip") + 1])
+            out = {k: {"state": "busy", "by": "job"} for k in ("right_follower", "left_follower", "right_leader", "left_leader")}
+            out["base"] = {"state": "ok", "n": 4, "of": 4}
+            out["_unnamed"] = [{"usb": "1-2.3"}]
+            return types.SimpleNamespace(stdout=js.dumps({"boards": out}))
+
+        monkeypatch.setattr(rr.subprocess, "run", probe)
+        b = r._boards()
+        assert set(seen[0].split(",")) == {"right_follower", "left_follower", "right_leader", "left_leader"}
+        assert b["left_leader"]["by"] == "lerobot_record_runner.py" and b["base"]["state"] == "ok"
+        assert b["_unnamed"] == [{"usb": "1-2.3"}]
+    finally:
+        r.mock = True        # the health thread must not probe after this test
+        r.close()
 
 
 def test_a_hung_probe_pauses_the_probes_so_the_other_arm_can_start(cfg, monkeypatch):
@@ -686,6 +719,61 @@ def test_teleop_and_hub_recording_sync_the_arm_targets_first():
         lerobot_patch.sync_targets(two, sync=lambda ports: 2)
     with pytest.raises(SystemExit, match="could not open"):
         lerobot_patch.sync_targets(two, sync=lambda ports: (_ for _ in ()).throw(OSError("could not open port")))
+
+
+def test_a_single_lost_motor_reply_is_tried_again():
+    """25 Dec 2026: one lost reply to 'Lock' on motor 5 stopped the hub's recording; LeRobot tried it only once."""
+    from robot_server import lerobot_patch
+
+    class Bus:
+        def __init__(self, lost):
+            self.lost, self.tries = lost, 0
+
+        def _io(self, num_retry=0):
+            for _ in range(1 + num_retry):
+                self.tries += 1
+                if self.tries > self.lost:
+                    return "ok"
+            raise ConnectionError("There is no status packet!")
+
+        def _read(self, address, length, motor_id, *, num_retry=0, raise_on_error=True, err_msg=""):
+            return self._io(num_retry)
+
+        def _write(self, addr, length, motor_id, value, *, num_retry=0, raise_on_error=True, err_msg=""):
+            return self._io(num_retry)
+
+    lerobot_patch.retry_single(Bus)
+    assert Bus(lost=2)._write(55, 1, 5, 1, num_retry=0) == "ok"               # 'Lock' on motor 5: third try answers
+    assert Bus(lost=1)._read(56, 2, 5) == "ok"
+    with pytest.raises(ConnectionError):
+        Bus(lost=3)._write(55, 1, 5, 1)                                     # a motor that is really gone still stops it
+    lerobot_patch.retry_single(Bus)                                          # applied once only
+    b = Bus(lost=3)
+    with pytest.raises(ConnectionError):
+        b._read(56, 2, 5)
+    assert b.tries == 3
+
+
+def test_the_server_keeps_off_the_boards_of_programs_it_did_not_start(tmp_path):
+    """25 Dec 2026: the board check read the leaders while the old test hub recorded. The server's own jobs
+    (its children and grandchildren) are not 'outside'; a hub program is, whatever starts it."""
+    from robot_server.servo_probe import outside_programs
+
+    def proc(pid, ppid, *cmd):
+        d = tmp_path / str(pid)
+        d.mkdir()
+        (d / "stat").write_text(f"{pid} (python (x)) S {ppid} 1 1 0")
+        (d / "cmdline").write_bytes(b"\0".join(c.encode() for c in cmd) + b"\0")
+
+    proc(1, 0, "/sbin/init")
+    proc(100, 1, "/home/x/.venv/bin/python", "-m", "robot_server")                       # the server
+    proc(200, 100, "/home/x/lerobot-venv/bin/python", "/k/robot_server/teleop_runner.py", "--robot.id=right_follower")
+    proc(300, 1, "/home/x/lerobot-venv/bin/python", "so101_test_hub.py")                  # the hub itself
+    proc(310, 300, "/home/x/lerobot-venv/bin/python", "/k/robot_server/lerobot_record_runner.py", "--robot.type=bi")
+    proc(400, 1, "bash", "-c", "/home/x/lerobot-venv/bin/lerobot-calibrate --robot.id=left_follower")
+    proc(410, 400, "/home/x/lerobot-venv/bin/python", "/home/x/lerobot-venv/bin/lerobot-calibrate", "--robot.id=x")
+    assert outside_programs(100, str(tmp_path)) == ["lerobot-calibrate", "lerobot_record_runner.py"]
+    assert outside_programs(300, str(tmp_path)) == ["lerobot-calibrate", "teleop_runner.py"]
 
 
 def test_teleop_refuses_an_arm_whose_calibration_cannot_be_right():

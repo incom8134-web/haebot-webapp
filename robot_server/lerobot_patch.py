@@ -9,7 +9,7 @@ the same as copy mode (14 Dec 2026: the grey arm's wrist counts the other way ro
 numbers, so datasets, playback and the fold / wave poses stay in the arm's own numbers.
 
 apply(args) also refuses an arm or leader whose calibration cannot be right, before its port is opened
-(refuse_broken_calibration).
+(refuse_broken_calibration), and tries a single motor read or write up to 3 times (retry_single).
 
 Used by teleop_runner.py and record_runner.py, inside LeRobot's own Python."""
 from __future__ import annotations
@@ -74,6 +74,30 @@ def sync_targets(args: list, sync=None) -> None:
                          "power and cables, then start again.")
 
 
+def retry_single(bus_cls=None, tries: int = 3) -> None:
+    """LeRobot reads or writes one motor register (torque on, lock, calibration) only once: a single lost reply
+    stops Teleop or a recording. 25 Dec 2026: "Failed to write 'Lock' on id_=5 ... There is no status packet!"
+    while the right arm was switched on, with all 6 motors fine right after (24 Dec the same on motor 3). Every
+    such read or write is tried up to `tries` times; a write sends the same value again, which is harmless."""
+    if bus_cls is None:
+        try:
+            from lerobot.motors.motors_bus import SerialMotorsBus as bus_cls
+        except ImportError:
+            return
+    if getattr(bus_cls, "_kiro_retry", False) or not hasattr(bus_cls, "_read") or not hasattr(bus_cls, "_write"):
+        return
+    orig_read, orig_write = bus_cls._read, bus_cls._write
+
+    def _read(self, *a, num_retry: int = 0, **kw):
+        return orig_read(self, *a, num_retry=max(num_retry, tries - 1), **kw)
+
+    def _write(self, *a, num_retry: int = 0, **kw):
+        return orig_write(self, *a, num_retry=max(num_retry, tries - 1), **kw)
+
+    bus_cls._read, bus_cls._write = _read, _write
+    bus_cls._kiro_retry = True
+
+
 def refuse_broken_calibration(classes: tuple | None = None) -> None:
     """An arm or leader whose calibration file cannot be right (leadermath.cal_problems) stops the program in
     connect(), before its port is opened, so nothing moves. 25 Dec 2026: lerobot-calibrate gave three wrists the
@@ -107,6 +131,7 @@ def apply(args: list | None = None) -> None:
     from lerobot.motors.motors_bus import MotorNormMode, SerialMotorsBus
 
     refuse_broken_calibration()
+    retry_single()
     tune = load_tune()
     offsets = load_offsets()
     follow = {port: offsets[arm] for port, arm in leader_follows(args or []).items() if offsets.get(arm)}

@@ -44,7 +44,7 @@ from .jobs import Jobs, JobSpec
 from .lidar_setup import LidarSetup, Result, bin_start, env_get, env_update, mask_str, parse_mask
 from .navmap import launcher_runs
 from .recorder import Recorder
-from .servo_probe import users
+from .servo_probe import CAMERA_PROGRAMS, outside_programs, users
 from .setup import CALIB_JOB, MOVE_JOB, RobotSetup
 from .stopmeter import StopMeter, csv_lines
 from .training import Training
@@ -228,6 +228,7 @@ class Robot:
         self._udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._wave_stop = threading.Event()
         self._probe_quiet_until = 0.0   # a probe that hung on a stuck USB board pauses the probes (bus_lock stays free)
+        self.outside: list[str] = []    # arm programs the server did not start (the old test hub): keep off their boards
         self.board_fix: dict | None = None   # the last hung servo board and what was done: {"role", "code", "t"} (board_fix.py)
         self._replug_t: dict[str, float] = {}
         self._fix_said: dict[str, tuple[str, float]] = {}
@@ -1655,12 +1656,20 @@ class Robot:
         if time.monotonic() < self._probe_quiet_until:
             return self.health.get("boards", {})
         with self.bus_lock:  # no job can start while the probe reads
+            if time.monotonic() < self._probe_quiet_until:   # a probe that hung while this one waited for the lock
+                return self.health.get("boards", {})
             skip = [k for k, dev in PORT.items() if self.jobs.busy(frozenset({dev}))]
+            if self.outside:  # LeRobot opens the boards one by one: a probe in between broke the hub's recording
+                skip += [k for k in PORT if k != "base" and k not in skip]
             nav = self._nav_on()  # its wheel program gives up when somebody else reads the board while it starts
             try:
                 r = subprocess.run([sys.executable, str(HERE / "servo_probe.py"), "--skip", ",".join(skip + ["base"] * nav) or "-"],
                                    capture_output=True, text=True, timeout=8)
                 boards = json.loads(r.stdout or "{}").get("boards", {})
+                for k in PORT:   # the named boards only ("_unnamed" is a list of boards without a name)
+                    b = boards.get(k)
+                    if self.outside and k != "base" and isinstance(b, dict) and b.get("by") == "job" and not self.jobs.busy(frozenset({PORT[k]})):
+                        b["by"] = self.outside[0]
                 if nav and "base" in boards:
                     boards["base"]["by"] = "so101_nav"
                 return boards
@@ -1677,11 +1686,27 @@ class Robot:
             except ValueError as e:
                 return {"_error": str(e)[:80]}
 
+    def _outside_watch(self) -> None:
+        """Arm programs the server did not start (the old test hub's recording, Teleop, calibration): the board
+        check keeps off the arm boards, and while one of them records or runs a skill the camera previews let go
+        of the cameras (like for the server's own jobs) and come back when it ends. 25 Dec 2026: the hub's
+        recording failed while the dashboard showed the cameras and the board check read the leaders."""
+        if self.mock:
+            return
+        self.outside = outside_programs(os.getpid())
+        uses_cams = any(p in CAMERA_PROGRAMS for p in self.outside)
+        for cam in list(self.cams.values()):
+            if uses_cams and cam.paused_by is None:
+                cam.pause("hub")
+            elif not uses_cams and cam.paused_by == "hub":
+                cam.resume()
+
     def _health_loop(self) -> None:
         n = 0
         while not self._stop.is_set():
             try:
                 h = {"jetson": self._jetson(), "t": time.time()}
+                self._outside_watch()
                 self._follow_watch()
                 self._lidar_watch()
                 self.rec.poll()
