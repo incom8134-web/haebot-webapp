@@ -5,15 +5,18 @@
   ~/lerobot-venv/bin/python ~/Desktop/kiro-webapp/calibration_and_motor_setup/calibrate_arm.py right_arm new
       (no menu: right_arm, left_arm, right_leader or left_leader; "new" = new calibration by hand)
 
-It asks which part (right arm, left arm, right leader, left leader), then finds its board: unplug that board's
-USB cable and plug it back in (like lerobot-find-port), and a board without a name gets the part's name.
+It asks which part (right arm, left arm, right leader, left leader), then uses the board with that part's name
+(/dev/so101_<part>). A board without a name is found by unplugging its USB cable and plugging it back in
+(like lerobot-find-port), and gets the part's name.
 Then what to do:
   1) check   compare the calibration stored in the motors with the calibration file. Writes nothing
   2) copy    the motors are already calibrated (for example on another computer): write the file from the
              motors. No hand moves
   3) new     calibrate by hand: hold the arm in the 90-degree middle pose, then move every joint to both ends
 All 6 motors must answer first (set_motor_ids.py). Torque stays OFF the whole time: LeRobot's own
-lerobot-calibrate switches it on at the end, and with old motor targets the arm can jump.
+lerobot-calibrate switches it on at the end, and with old motor targets the arm can jump. Do not use
+lerobot-calibrate: it takes each joint's middle from the held pose (25 Dec 2026: three wrists got the whole
+circle and Teleop started the arms at wrong angles).
 The old file is kept next to it as <part>.json.bak_<time> (arms: robots/so_follower, leaders: teleoperators/so_leader).
 After a new calibration: teach the fold pose again (~/so101/arm_tuck.py --teach) and check the leader offsets.
 """
@@ -32,7 +35,7 @@ if os.environ.pop("PYTHONPATH", None):              # ROS 2 paths must not leak 
     os.execv(sys.executable, [sys.executable] + sys.argv)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from calib_math import centred, follow  # noqa: E402
+from calib_math import USUAL_DEG, centred, follow, short_joints  # noqa: E402
 from find_board import find_by_unplug, name_board, names as fb_names  # noqa: E402
 from lerobot.motors import MotorCalibration  # noqa: E402
 from lerobot.motors.feetech import OperatingMode  # noqa: E402
@@ -40,7 +43,8 @@ from lerobot.robots.so_follower import SO101Follower, SO101FollowerConfig  # noq
 from lerobot.teleoperators.so_leader import SO101Leader, SO101LeaderConfig  # noqa: E402
 
 FULL_TURN = "wrist_roll"        # LeRobot gives the wrist roll the full circle 0..4095
-NARROW = 500                    # a joint that moved less than this (about 44 degrees) was not moved to both ends
+NAMES = {"shoulder_pan": "base", "shoulder_lift": "shoulder", "elbow_flex": "elbow", "wrist_flex": "wrist",
+         "gripper": "gripper"}
 PARTS = {"1": ("right_follower", "right arm"), "2": ("left_follower", "left arm"),
          "3": ("right_leader", "right leader"), "4": ("left_leader", "left leader")}
 
@@ -53,8 +57,12 @@ def ask(q):
 
 
 def pick_port(role, part):
-    """Unplug the part's board to find it (find_board.py); Ctrl+C or nothing unplugged: choose from a list.
-    A board without a name gets the part's name, so the robot finds it later."""
+    """The board with the part's name; else unplug the part's board to find it (find_board.py), Ctrl+C or
+    nothing unplugged: choose from a list. A board without a name gets the part's name, so the robot finds it later."""
+    named = f"/dev/so101_{role}"
+    if os.path.exists(named):                       # 25 Dec 2026: no unplugging when the board has its name
+        print(f"The {part}'s board: {named}")
+        return named
     try:
         board = find_by_unplug(f"{part}'s")
     except KeyboardInterrupt:
@@ -118,8 +126,6 @@ def record_ends(bus, joints):
     last = bus.sync_read("Present_Position", joints, normalize=False, num_retry=5)
     u = {m: float(v) for m, v in last.items()}
     lo, hi = dict(u), dict(u)
-    short = {"shoulder_pan": "base", "shoulder_lift": "shoulder", "elbow_flex": "elbow", "wrist_flex": "wrist",
-             "gripper": "gripper"}
     shown = None
     while True:
         pos = bus.sync_read("Present_Position", joints, normalize=False, num_retry=5)
@@ -127,7 +133,7 @@ def record_ends(bus, joints):
             u[m] = follow(u[m], last[m], pos[m])
             last[m] = pos[m]
             lo[m], hi[m] = min(lo[m], u[m]), max(hi[m], u[m])
-        line = "  ".join(f"{short.get(m, m)} {round((hi[m] - lo[m]) * 360 / 4096):>3}deg" for m in joints)
+        line = "  ".join(f"{NAMES.get(m, m)} {round((hi[m] - lo[m]) * 360 / 4096):>3}deg" for m in joints)
         if line != shown:                           # one short line, rewritten in place
             print("\r  travelled: " + line + "   ", end="", flush=True)
             shown = line
@@ -138,6 +144,8 @@ def record_ends(bus, joints):
 
 
 def new_calibration(robot, bus, before):
+    if isinstance(robot, SO101Follower):
+        ask("\nThe motors switch OFF now and the arm can fall. Hold the arm, then press Enter ")
     bus.disable_torque()
     for m in bus.motors:
         bus.write("Operating_Mode", m, OperatingMode.POSITION.value)
@@ -149,13 +157,16 @@ def new_calibration(robot, bus, before):
     while True:
         print("\nStep 2: move each joint SLOWLY to both of its ends, one joint at a time (not the wrist roll).\n"
               "        The numbers show how far each joint has travelled. Press Enter when every joint has been\n"
-              "        to both ends. Its middle is found from the ends, so the pose in step 1 need not be exact.")
+              "        to both ends. Its middle is found from the ends, so the pose in step 1 need not be exact.\n"
+              "        Usually: " + ", ".join(f"{NAMES[m]} about {d}deg" for m, d in USUAL_DEG.items()))
         lo, hi = record_ends(bus, joints)
-        narrow = [m for m in joints if hi[m] - lo[m] < NARROW]
-        if not narrow:
+        short = short_joints(lo, hi)
+        if not short:
             break
-        print(f"\nThese joints barely moved: {narrow}")
-        a = ask("r = record the ends again, s = save anyway, q = stop and put the old calibration back: ")
+        print("\nThese joints did not go to both ends: "
+              + ", ".join(f"{NAMES[m]} {d}deg (usually about {USUAL_DEG[m]})" for m, d in short.items()))
+        a = ask("r = record the ends again (every joint), s = save anyway (only if that joint really cannot go\n"
+                "further), q = stop and put the old calibration back: ")
         if a == "s":
             break
         if a == "q":

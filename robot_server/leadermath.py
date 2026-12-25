@@ -10,6 +10,20 @@ JOINTS = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_ro
 OFFSETS = Path.home() / ".config/kiro-webapp/follow_offsets.json"  # per FOLLOWER arm: {"right": {"wrist_flex": {"scale": -1}}}
 
 
+def cal_problems(cal: dict) -> list[str]:
+    """Joints of an arm or leader calibration that cannot be right: a range of a few steps (the joint was not
+    moved while calibrating; 24 Nov 2026: a leader's gripper had 6 steps), or a range across the whole 0..4095
+    circle (the joint crossed the sensor's 0/4095 seam). Only the wrist roll turns a full circle.
+    25 Dec 2026: LeRobot's own lerobot-calibrate took the middle from the held pose, three wrists got 0..4094 and
+    the left arm's gripper 20 steps, so Teleop started the arms at wrong angles. cal: {joint: {range_min, range_max}}."""
+    bad = []
+    for j in JOINTS:
+        width = cal[j]["range_max"] - cal[j]["range_min"]
+        if j != "wrist_roll" and (width < 300 or width > 4000):
+            bad.append(j)
+    return bad
+
+
 def leader_to_target(cal: dict, raw: list) -> dict:
     """Leader servo positions (raw ticks, IDs 1..6) -> twin_bridge target, the same maths as LeRobot
     (motors_bus._normalize): joints in degrees, 0 = middle of the calibrated range; gripper 0..100 %."""

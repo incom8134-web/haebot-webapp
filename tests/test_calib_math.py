@@ -28,3 +28,13 @@ def test_the_offset_stays_in_the_motor_s_range():
 
 def test_a_full_turn_keeps_the_whole_circle():
     assert centred(5, -100.0, 4100.0) == (5, 0, 4095)
+
+
+def test_a_joint_not_moved_to_both_ends_is_found():
+    """25 Dec 2026, left arm: base 705..2431 (152 deg, usually about 240) and gripper 2027..2047 (2 deg)."""
+    from calib_math import short_joints
+    lo = {"shoulder_pan": 705.0, "shoulder_lift": 823.0, "elbow_flex": 829.0, "wrist_flex": 23.0, "gripper": 2027.0}
+    hi = {"shoulder_pan": 2431.0, "shoulder_lift": 3273.0, "elbow_flex": 3045.0, "wrist_flex": 2047.0, "gripper": 2047.0}
+    assert short_joints(lo, hi) == {"shoulder_pan": 152, "gripper": 2}
+    lo["shoulder_pan"], hi["shoulder_pan"], hi["gripper"] = 699.0, 3424.0, 3625.0   # the right arm's base, gripper
+    assert short_joints(lo, hi) == {}
