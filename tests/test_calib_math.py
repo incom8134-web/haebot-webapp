@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "calibration_and_motor_setup"))
-from calib_math import centred, follow  # noqa: E402
+from calib_math import centred, follow, odd_reading, wrong_travel  # noqa: E402
 
 
 def test_a_step_across_4095_counts_as_a_small_step():
@@ -32,9 +32,20 @@ def test_a_full_turn_keeps_the_whole_circle():
 
 def test_a_joint_not_moved_to_both_ends_is_found():
     """25 Dec 2026, left arm: base 705..2431 (152 deg, usually about 240) and gripper 2027..2047 (2 deg)."""
-    from calib_math import short_joints
     lo = {"shoulder_pan": 705.0, "shoulder_lift": 823.0, "elbow_flex": 829.0, "wrist_flex": 23.0, "gripper": 2027.0}
     hi = {"shoulder_pan": 2431.0, "shoulder_lift": 3273.0, "elbow_flex": 3045.0, "wrist_flex": 2047.0, "gripper": 2047.0}
-    assert short_joints(lo, hi) == {"shoulder_pan": 152, "gripper": 2}
+    assert wrong_travel(lo, hi) == {"shoulder_pan": 152, "gripper": 2}
     lo["shoulder_pan"], hi["shoulder_pan"], hi["gripper"] = 699.0, 3424.0, 3625.0   # the right arm's base, gripper
-    assert short_joints(lo, hi) == {}
+    assert wrong_travel(lo, hi) == {}
+    lo["elbow_flex"], hi["elbow_flex"] = 1210.0, 2884.0                  # the left leader's elbow: 147 deg
+    lo["shoulder_lift"], hi["shoulder_lift"] = -1000.0, 3100.0           # and its shoulder: a whole circle
+    assert wrong_travel(lo, hi) == {"elbow_flex": 147, "shoulder_lift": 360}
+
+
+def test_one_wrong_reading_is_skipped_but_a_real_fast_move_counts():
+    """25 Dec 2026: the left leader's shoulder jumped 138 degrees in one reading."""
+    assert not odd_reading(2000, 2100, None)                             # a normal step
+    assert not odd_reading(4090, 10, None)                               # across the seam: a small step
+    assert odd_reading(2000, 3570, None)                                 # one wrong reading: skipped
+    assert not odd_reading(2000, 2010, 3570)                             # the next one is back: goes on
+    assert not odd_reading(2000, 3580, 3570)                             # the next one agrees: a real move
