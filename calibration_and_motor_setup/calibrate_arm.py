@@ -35,8 +35,8 @@ if os.environ.pop("PYTHONPATH", None):              # ROS 2 paths must not leak 
     os.execv(sys.executable, [sys.executable] + sys.argv)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from calib_math import USUAL_DEG, centred, follow, odd_reading, wrong_travel  # noqa: E402
-from find_board import find_by_unplug, name_board, names as fb_names  # noqa: E402
+from calib_math import USUAL_DEG, cannot_save, centred, follow, odd_reading, wrong_travel  # noqa: E402
+from find_board import find_by_unplug, name_board, names as fb_names, port_users  # noqa: E402
 from lerobot.motors import MotorCalibration  # noqa: E402
 from lerobot.motors.feetech import OperatingMode  # noqa: E402
 from lerobot.robots.so_follower import SO101Follower, SO101FollowerConfig  # noqa: E402
@@ -170,9 +170,12 @@ def new_calibration(robot, bus, before):
             break
         print("\nThese joints did not go to both ends (or a wrong reading made them a whole circle): "
               + ", ".join(f"{NAMES[m]} {d}deg (usually about {USUAL_DEG[m]})" for m, d in wrong.items()))
-        a = ask("r = record the ends again (every joint), s = save anyway (only if that joint really cannot go\n"
-                "further), q = stop and put the old calibration back: ")
-        if a == "s":
+        if cannot_save(wrong):                      # Teleop would refuse such a file: no "save anyway"
+            a = ask("r = record the ends again (every joint), q = stop and put the old calibration back: ")
+        else:
+            a = ask("r = record the ends again (every joint), s = save anyway (only if that joint really cannot go\n"
+                    "further), q = stop and put the old calibration back: ")
+        if a == "s" and not cannot_save(wrong):
             break
         if a == "q":
             bus.write_calibration(before)
@@ -208,6 +211,11 @@ def main():
             pass
     role, part = PARTS[a]
     port = pick_port(role, part)
+    busy = port_users(port)
+    if busy:                                        # two programs on one board read nothing useful
+        sys.exit(f"\nAnother program is using the {part}'s board: "
+                 + ", ".join(f"{what} (process {pid})" for pid, what in busy)
+                 + "\nClose that window or stop Teleop first, then start again.")
     if role.endswith("_leader"):
         robot = SO101Leader(SO101LeaderConfig(port=port, id=role))
     else:

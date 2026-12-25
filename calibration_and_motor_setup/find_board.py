@@ -21,6 +21,23 @@ def names() -> dict:
     return {os.path.realpath(p): os.path.basename(p) for p in glob.glob("/dev/so101_*")}
 
 
+def port_users(dev: str, proc: str = "/proc") -> list:
+    """[(pid, what)] of the other programs that have this board open. 25 Dec 2026: the same leader was
+    calibrated in two terminal tabs at once; both read the board, the readings stayed at 0 degrees and a file
+    with no movement was saved."""
+    real, me, out = os.path.realpath(dev), os.getpid(), {}
+    for fd in glob.glob(f"{proc}/[0-9]*/fd/*"):
+        try:
+            pid = int(fd.split("/")[-3])
+            if pid != me and pid not in out and os.readlink(fd) == real:
+                with open(f"{proc}/{pid}/cmdline", "rb") as f:
+                    args = [os.path.basename(a) for a in f.read().decode(errors="replace").split("\0") if a]
+                out[pid] = " ".join(args[1:4] if len(args) > 1 and args[0].startswith("python") else args[:3])
+        except (OSError, ValueError):
+            pass
+    return sorted(out.items())
+
+
 def serial_of(board: str) -> str:
     return board.split("Serial_")[-1].split("-")[0]
 

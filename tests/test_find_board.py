@@ -39,3 +39,16 @@ def test_two_boards_unplugged_at_once_waits_for_one():
     board, _ = run([{A, B}, set(), {A, B}, {B}, {A, B}])
     assert board == A
     assert fb.gone_board({A, B}, {A, B}) is None and fb.gone_board({A, B}, set()) == "many"
+
+
+def test_another_program_on_the_board_is_found(tmp_path):
+    """25 Dec 2026: the same leader was calibrated in two terminal tabs at once."""
+    board = tmp_path / "ttyACM0"
+    board.write_text("")
+    for pid, cmd in ((4242, ["/home/x/lerobot-venv/bin/python", "/k/calibrate_arm.py", "left_leader", "new"]),
+                     (4343, ["/usr/bin/bash"])):
+        (tmp_path / "proc" / str(pid) / "fd").mkdir(parents=True)
+        (tmp_path / "proc" / str(pid) / "cmdline").write_bytes("\0".join(cmd).encode() + b"\0")
+    (tmp_path / "proc" / "4242" / "fd" / "3").symlink_to(board)
+    (tmp_path / "proc" / "4343" / "fd" / "0").symlink_to(tmp_path / "other")
+    assert fb.port_users(str(board), str(tmp_path / "proc")) == [(4242, "calibrate_arm.py left_leader new")]
