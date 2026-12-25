@@ -35,7 +35,7 @@ if os.environ.pop("PYTHONPATH", None):              # ROS 2 paths must not leak 
     os.execv(sys.executable, [sys.executable] + sys.argv)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from calib_math import USUAL_DEG, centred, follow, short_joints  # noqa: E402
+from calib_math import USUAL_DEG, centred, follow, odd_reading, wrong_travel  # noqa: E402
 from find_board import find_by_unplug, name_board, names as fb_names  # noqa: E402
 from lerobot.motors import MotorCalibration  # noqa: E402
 from lerobot.motors.feetech import OperatingMode  # noqa: E402
@@ -126,10 +126,15 @@ def record_ends(bus, joints):
     last = bus.sync_read("Present_Position", joints, normalize=False, num_retry=5)
     u = {m: float(v) for m, v in last.items()}
     lo, hi = dict(u), dict(u)
+    pending = dict.fromkeys(joints)                 # an odd reading waits for the next one to agree
     shown = None
     while True:
         pos = bus.sync_read("Present_Position", joints, normalize=False, num_retry=5)
         for m in joints:
+            if odd_reading(last[m], pos[m], pending[m]):
+                pending[m] = pos[m]
+                continue
+            pending[m] = None
             u[m] = follow(u[m], last[m], pos[m])
             last[m] = pos[m]
             lo[m], hi[m] = min(lo[m], u[m]), max(hi[m], u[m])
@@ -160,11 +165,11 @@ def new_calibration(robot, bus, before):
               "        to both ends. Its middle is found from the ends, so the pose in step 1 need not be exact.\n"
               "        Usually: " + ", ".join(f"{NAMES[m]} about {d}deg" for m, d in USUAL_DEG.items()))
         lo, hi = record_ends(bus, joints)
-        short = short_joints(lo, hi)
-        if not short:
+        wrong = wrong_travel(lo, hi)
+        if not wrong:
             break
-        print("\nThese joints did not go to both ends: "
-              + ", ".join(f"{NAMES[m]} {d}deg (usually about {USUAL_DEG[m]})" for m, d in short.items()))
+        print("\nThese joints did not go to both ends (or a wrong reading made them a whole circle): "
+              + ", ".join(f"{NAMES[m]} {d}deg (usually about {USUAL_DEG[m]})" for m, d in wrong.items()))
         a = ask("r = record the ends again (every joint), s = save anyway (only if that joint really cannot go\n"
                 "further), q = stop and put the old calibration back: ")
         if a == "s":
